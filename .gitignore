@@ -177,3 +177,7 @@ $RECYCLE.BIN/
 .DS_Store
 FlightDeck.Mobile.tss
 /src/ISO.ProMetrix.WebAPI/Logs
+
+.vscode/
+venv/
+*__pycache__/
