@@ -1,0 +1,51 @@
+from fastapi import FastAPI
+from fastapi.middleware import Middleware
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
+
+from src.auth.middleware import SecurityHeadersMiddleware
+from src.utils.response_handler import ResponseHandler
+from fastapi.openapi.utils import get_openapi
+import src.utils.logging_helper as logging_helper
+import src.config.config as config
+
+
+logger = logging_helper.setup_logging()
+logger.info("Starting the application")
+
+middleware = [
+    Middleware(SecurityHeadersMiddleware)
+]
+
+app = FastAPI(middleware=middleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=['*'],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+
+#Downgrading the Document OpenAPI version from 3.1.0 to specified version
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    openapi_schema = get_openapi(
+        title="FastAPI",
+        version=config.api_version,
+        openapi_version=config.openapi_version,
+        routes=app.routes,
+    )
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+app.openapi = custom_openapi
+
+@app.get("/health")
+async def get_health():
+    return ResponseHandler.create_valid_response_with_body("Healthy")
+
+if __name__ == "__main__":
+    uvicorn.run(app,host="localhost",port=8000)
