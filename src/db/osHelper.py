@@ -1,0 +1,120 @@
+from src.config import config
+from src.auth.aws import AWSClass
+from opensearchpy import OpenSearch, RequestsHttpConnection
+from langchain_community.vectorstores import OpenSearchVectorSearch
+from typing import Dict
+from langchain_core.retrievers import BaseRetriever
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union, cast
+from langchain_core.documents import Document
+
+class OSRetriver(BaseRetriever):
+    os_client: OpenSearch
+    index_name: Union[str, Sequence[str]]
+    body_func: Callable[[str], Dict]
+    content_field: Optional[Union[str, Mapping[str, str]]] = None
+    document_mapper: Optional[Callable[[Mapping], Document]] = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+
+
+
+class OpenSearchHelper:
+    def __init__(self, embedding_function=None, index_name=config.index_name):
+        self.embedding_function = embedding_function
+        self.index_name = index_name
+        self.opensearch_url = config.opensearch_host
+        self.awsauth = AWSClass().get_awsauth(service=config.service)
+
+    def os_client(self):
+        os_client = OpenSearch(
+            hosts=[{'host':self.opensearch_url.replace('https://', ''), 'port': config.opensearch_port}],
+            http_auth = self.awsauth,
+            use_ssl = True,
+            verify_certs = True,
+            connection_class = RequestsHttpConnection)
+        return os_client
+    
+    def load_db(self, docs = []):
+        docsearch = OpenSearchVectorSearch.from_documents(
+            docs,
+            self.embedding_function,
+            opensearch_url=self.opensearch_url,
+            http_auth=self.awsauth,
+            timeout=300,
+            use_ssl=True,
+            verify_certs=True,
+            connection_class=RequestsHttpConnection,
+            index_name=self.index_name,
+            engine="nmslib",
+            bulk_size=5000,
+        )
+        return docsearch
+    
+    def check_if_index_exists(self, index_name: str) -> OpenSearch:
+        exists = self.os_client().indices.exists(index_name)
+        return exists
+
+    def get_db(self):
+        docsearch = OpenSearchVectorSearch(
+            index_name=self.index_name,
+            embedding_function=self.embedding_function,
+            opensearch_url=self.opensearch_url,
+            http_auth=self.awsauth,
+            use_ssl=True,
+            verify_certs=True,
+            http_compress=True,  # enables gzip compression for request bodies
+            connection_class=RequestsHttpConnection,
+            bulk_size=5000,
+        )
+        return docsearch
+    
+    def extract_vector_query(self, search_query: str, size: int = 4, space_type: str = "cosinesimil") -> Dict:
+        vector = self.embedding_function.embed_query(search_query)  # same embeddings as for indexing
+        query = {
+            "size": size,
+            "_source": ["text", "metadata.*"],
+            "query": {
+                "script_score": {
+                    "query": {
+                        "match_all": {}
+                    },
+                    "script": {
+                        "source": "knn_score",
+                        "lang": "knn",
+                        "params": {
+                            "field": "vector_field",
+                            "query_value": vector,
+                            "space_type": space_type
+                        }
+                    }
+                }
+            }
+        }
+        return query
+    
+    def bm25_query(self, search_query: str, size: int = 4) -> Dict:
+        query = {
+            "size": size,
+            "_source": ["text", "metadata.*"],
+            "query": {
+                "bool": {
+                    "must": [
+                        {"match": {
+                            "text": {
+                                "query": search_query,
+                                "analyzer":"english"
+                            }
+                        }},
+                        {"match": {
+                            "text": {
+                                "query": search_query,
+                                "boost": 3
+                            }
+                        }}
+                    ]
+                }
+            }
+        }
+        return query
+    

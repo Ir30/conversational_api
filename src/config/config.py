@@ -2,10 +2,11 @@ import os
 import re
 
 #for dev env
-# from dotenv import load_dotenv
-#load_dotenv('C:/Stash/chief.technology.officer.assistant.conversational.api/src/config/dev.env')
+from dotenv import load_dotenv
+load_dotenv('./src/config/dev.env')
 
-env_variable_list = ['API_VERSION', 'OPENAPI_VERSION']
+env_variable_list = ['API_VERSION', 'OPENAPI_VERSION', 'REGION', 
+                    'OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -30,3 +31,11 @@ env_variable = load_properties_configuration_file()
 
 openapi_version = env_variable['OPENAPI_VERSION']
 api_version = env_variable['API_VERSION']
+region = env_variable['REGION']
+opensearch_port = env_variable['OPENSEARCH:PORT']
+opensearch_host = env_variable['OPENSEARCH:HOST']
+index_name = env_variable['INDEX_NAME']
+service = env_variable['SERVICE']
+env = env_variable['ENV']
+
+
