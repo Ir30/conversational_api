@@ -4,7 +4,7 @@ from src.utils.response_handler import ResponseHandler
 import traceback
 import uuid
 from src.services.model import Chat
-
+from src.utils import helper
 
 router = APIRouter()
 
@@ -14,6 +14,9 @@ async def chat_endpoint(request: ChatModel):
         conversation_id = request.conversation_id or str(uuid.uuid4())
         user_id = request.user_id or 'test_user'
         chat = Chat(user_id, conversation_id)
+        question = helper.input_sanitize(request.user_prompt)
+        print(question)
+
 
 
 

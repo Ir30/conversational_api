@@ -5,8 +5,9 @@ import re
 from dotenv import load_dotenv
 load_dotenv('./src/config/dev.env')
 
-env_variable_list = ['API_VERSION', 'OPENAPI_VERSION', 'REGION', 
-                    'OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST']
+env_variable_list = ['API_VERSION', 'REGION', 'OPENAPI_VERSION', 'REDIS:HOST', 'REDIS:PORT', 'APP_ID', 'REDIS_VAULT_PATH',
+                     'ENV', 'VAULT_URL','OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST','BEDROCK_URL_ENDPOINT',
+                     'SERVICE','BEDROCK_SONNET_MODEL_ID','BEDROCK_HAIKU_MODEL_ID']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -30,12 +31,20 @@ def load_properties_configuration_file():
 env_variable = load_properties_configuration_file()
 
 openapi_version = env_variable['OPENAPI_VERSION']
-api_version = env_variable['API_VERSION']
 region = env_variable['REGION']
+api_version = env_variable['API_VERSION']
+redis_host = env_variable['REDIS:HOST']
+redis_port = env_variable['REDIS:PORT']
+redis_vault_path = env_variable['REDIS_VAULT_PATH']
+app_id = env_variable['APP_ID']
+vault_url = env_variable['VAULT_URL']
+env = env_variable['ENV']
 opensearch_port = env_variable['OPENSEARCH:PORT']
 opensearch_host = env_variable['OPENSEARCH:HOST']
 index_name = env_variable['INDEX_NAME']
 service = env_variable['SERVICE']
-env = env_variable['ENV']
+bedrock_url_endpoint = env_variable['BEDROCK_URL_ENDPOINT']
+bedrock_sonnet_model_id = env_variable['BEDROCK_SONNET_MODEL_ID']
+bedrock_haiku_model_id = env_variable['BEDROCK_HAIKU_MODEL_ID']
 
 

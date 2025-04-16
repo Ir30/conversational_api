@@ -6,6 +6,8 @@ from typing import Dict
 from langchain_core.retrievers import BaseRetriever
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union, cast
 from langchain_core.documents import Document
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+import time
 
 class OSRetriver(BaseRetriever):
     os_client: OpenSearch
@@ -17,6 +19,46 @@ class OSRetriver(BaseRetriever):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
 
+        if self.content_field is None and self.document_mapper is None:
+            raise ValueError("One of content_field or document_mapper must be defined.")
+        if self.content_field is not None and self.document_mapper is not None:
+            raise ValueError(
+                "Both content_field and document_mapper are defined. "
+                "Please provide only one."
+            )
+        
+        if not self.document_mapper:
+            if isinstance(self.content_field, str):
+                self.document_mapper = self._single_field_mapper
+            elif isinstance(self.content_field, Mapping):
+                self.document_mapper = self._multi_field_mapper
+            else:
+                raise ValueError(
+                    "unknown type for content_field, expected string or dict."
+                )
+            
+    def _get_relevant_documents(
+            self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> List[Document]:
+        if not self.os_client or not self.document_mapper:
+            raise ValueError("faulty configuration")  # should not happen
+        body = self.body_func(query)
+        start_time = time.time()
+        results = self.os_client.search(index=self.index_name, body=body)
+        end_time = time.time() - start_time
+        print(f'Doc search completed in {end_time} seconds.')
+        return [self.document_mapper(hit) for hit in results["hits"]["hits"]]
+    
+    def _single_field_mapper(self, hit: Mapping[str, Any]) -> Document:
+        content = hit["_source"].pop(self.content_field)
+        # print(hit["_source"]["metadata"])
+        return Document(page_content=content, metadata=hit["_source"]["metadata"])
+    
+    def _multi_field_mapper(self, hit: Mapping[str, Any]) -> Document:
+        self.content_field = cast(Mapping, self.content_field)
+        field = self.content_field[hit["_index"]]
+        content = hit["_source"].pop(field)
+        return Document(page_content=content, metadata=hit["_source"]["metadata"])
 
 
 class OpenSearchHelper:
