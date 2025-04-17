@@ -36,3 +36,14 @@ def input_sanitize(input):
     #remove spaces
     sanitize = re.sub(r'\s+', ' ', sanitize)
     return sanitize
+
+def sort_metadata(context):
+    item_list = []
+    metadata_list = []
+    for doc in context:
+        metadata = doc.metadata
+        if metadata.get('source') in item_list:
+            continue
+        item_list.append(metadata['source'])
+        metadata_list.append(metadata)
+    return metadata_list

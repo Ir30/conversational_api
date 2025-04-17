@@ -5,12 +5,14 @@ from src.config import config
 from src.db.osHelper import OpenSearchHelper, OSRetriver
 from functools import partial
 from langchain.retrievers import EnsembleRetriever
-import re, time, asyncio, secrets
+import re, time, asyncio, secrets, json
 from src.services.chains import Chains
 import src.utils.prompts as prompts
 from concurrent.futures import ThreadPoolExecutor
 from src.utils.helper import context_chain, context_chain_with_additional_docs
 from src.db.redis_helper import RedisHelper
+from src.utils.helper import sort_metadata
+
 
 class QueryEngine():
     def __init__(self, embedding_function, semantic_cache):
@@ -212,5 +214,82 @@ class Chat:
         self.user_id = user_id
         self.conversation_id = conversation_id
         self.error_count = 0
+
+    def save_memory(self, question, summary, answer, metadata):
+        st = time.time()
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, summary, answer, metadata)
+        if not self.valid:
+            self.redis.disable_conversation(self.user_id, self.conversation_id)
+        et = time.time() - st
+        print(f'Memory save completed in {et} seconds.')
+
+    def load_memory(self):
+        flag = False
+        st = time.time()
+        disable = self.redis.get_disabled_conversation(self.user_id, self.conversation_id)
+        if not disable:
+            conv = self.redis.get_conversation_recent(self.user_id, self.conversation_id)
+            for idx, msg in enumerate(conv):
+                msg = json.loads(msg)
+                self.memory += f"Human: {msg['userMsg']}\nAssistant: {msg['botMsg']}\n"
+                if idx >= (len(conv) - 2) and \
+                (prompts.apology_templates['template1'].lower() in msg['botMsg'].lower() or prompts.apology_templates['template2'].lower() in msg['botMsg'].lower() or prompts.apology_templates['template3'].lower() in msg['botMsg'].lower()):
+                    self.error_count += 1
+            flag = True
+            et = time.time() - st
+            print(f'Memory load completed in {et} seconds.')
+        return flag
+
+    async def converse(self, question, version='v1'):
+        self.valid = self.load_memory()
+        if not self.valid:
+            return {'answer': "No More Service Allowed", 'question': question, 'metadata': '[]', 'source_docs': '[]', 'status': self.valid,
+                    'status_code': 500}
+        res = await self.model(question, self.memory, version, stream=False)
+        res = self.process_response(question,res, version)
+        return res
+
+    def process_response(self, question, res, version):
+        metadata_list = []
+        answer = res['answer']
+        status_code = res['status_code']
+
+        if prompts.apology_templates['template1'].lower() in answer.lower() or prompts.apology_templates['template2'].lower() in answer.lower():
+            if self.error_count < 2:
+                answer = prompts.apology_templates['template1']
+            else:
+                answer = prompts.apology_templates['template2']
+                self.valid = False
+        elif prompts.apology_templates['template3'].lower() in answer.lower():
+            if self.error_count >= 2:
+                answer = prompts.apology_templates['template2']
+                self.valid = False
+        elif res.get('category', '').lower() == 'general':
+            pass
+        else:
+            answer_reg = re.compile('.*?<answer>(.*?)</answer>', flags=re.S)
+            match = answer_reg.match(answer)
+            if match:
+                answer = match.groups()[0].strip()
+            if 'is_cached' in res:
+                metadata_list = res['context']
+            elif version == 'v1':
+                if self.error_count > 2:
+                    answer = prompts.apology_templates['template2']
+                    status_code = 500
+                    metadata_list = []
+                    self.valid = False
+                else:
+                    status_code = 200
+                    self.valid = True
+                    metadata_list = sort_metadata(res['context'])
+                # Cache the question, context and response
+                self.semantic_cache.update(res['question'], answer, sort_metadata(res['context']))
+            else:
+                metadata_list = sort_metadata(res['context'])
+        self.save_memory(question,res['question'], answer, metadata_list)
+        return {'question': res['question'], 'answer': answer, 'metadata': metadata_list,
+                 'status_code': status_code,'status': self.valid}
+
 
    
