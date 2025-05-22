@@ -7,7 +7,8 @@ load_dotenv('./src/config/dev.env')
 
 env_variable_list = ['API_VERSION', 'REGION', 'OPENAPI_VERSION', 'REDIS:HOST', 'REDIS:PORT', 'APP_ID', 'REDIS_VAULT_PATH',
                      'ENV', 'VAULT_URL','OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST','BEDROCK_URL_ENDPOINT',
-                     'SERVICE','BEDROCK_SONNET_MODEL_ID','BEDROCK_HAIKU_MODEL_ID']
+                     'SERVICE','BEDROCK_SONNET_MODEL_ID','BEDROCK_HAIKU_MODEL_ID',
+                     'RETRIEVED_DOCUMENT_SIZE']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -46,5 +47,6 @@ service = env_variable['SERVICE']
 bedrock_url_endpoint = env_variable['BEDROCK_URL_ENDPOINT']
 bedrock_sonnet_model_id = env_variable['BEDROCK_SONNET_MODEL_ID']
 bedrock_haiku_model_id = env_variable['BEDROCK_HAIKU_MODEL_ID']
+retrieved_document_size = int(env_variable['RETRIEVED_DOCUMENT_SIZE'])
 
 

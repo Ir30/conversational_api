@@ -2,12 +2,12 @@ from fastapi import FastAPI
 from fastapi.middleware import Middleware
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
-
 from src.auth.middleware import SecurityHeadersMiddleware
 from src.utils.response_handler import ResponseHandler
 from fastapi.openapi.utils import get_openapi
 import src.utils.logging_helper as logging_helper
 import src.config.config as config
+from routes.chat import router
 
 
 logger = logging_helper.setup_logging()
@@ -17,7 +17,11 @@ middleware = [
     Middleware(SecurityHeadersMiddleware)
 ]
 
-app = FastAPI(middleware=middleware)
+#app = FastAPI(middleware=middleware)
+app = FastAPI()
+app.include_router(router, tags=["chat"])
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=['*'],
@@ -25,8 +29,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
 
 #Downgrading the Document OpenAPI version from 3.1.0 to specified version
 def custom_openapi():

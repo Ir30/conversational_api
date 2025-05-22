@@ -16,20 +16,9 @@ async def chat_endpoint(request: ChatModel):
         chat = Chat(user_id, conversation_id)
         question = helper.input_sanitize(request.user_prompt)
         print(question)
-        res = await chat.converse(question, 'v1')
-        body = {
-            "conversationId": conversation_id,
-            "answer": res.get('answer'),
-            "metadata": res.get('metadata')
-        }
+        res = await chat.converse(question)
+        return {'status': 'Document fetching Sucessful', 'response': res}
 
-        if res['status_code'] == 400:
-            print("400 Bad Request")
-            return ResponseHandler.create_invalid_response(body)
-        if res['status_code'] == 500:
-            print("500 Internal Server Error")
-            return ResponseHandler.create_internal_server_error_response(body)
-        return ResponseHandler.create_valid_response_with_body(body)
     except Exception as e:
-        traceback.print_exc()
-        return ResponseHandler.create_invalid_response(e)
+        traceback.print_exc(e)
+
