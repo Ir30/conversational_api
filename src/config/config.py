@@ -5,8 +5,8 @@ import re
 from dotenv import load_dotenv
 load_dotenv('./src/config/dev.env')
 
-env_variable_list = ['API_VERSION', 'REGION', 'OPENAPI_VERSION', 'REDIS:HOST', 'REDIS:PORT', 'APP_ID', 'REDIS_VAULT_PATH',
-                     'ENV', 'VAULT_URL','OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST','BEDROCK_URL_ENDPOINT',
+env_variable_list = ['API_VERSION', 'REGION', 'OPENAPI_VERSION'
+                     ,'OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST','BEDROCK_URL_ENDPOINT',
                      'SERVICE','BEDROCK_SONNET_MODEL_ID','BEDROCK_HAIKU_MODEL_ID',
                      'RETRIEVED_DOCUMENT_SIZE']
 
