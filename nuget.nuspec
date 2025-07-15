@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package >
+  <metadata>
+    <id>Chief.Technology.Officer.Assistant.Conversational.API</id>
+    <version>$version$</version>
+    <title>$title$</title>
+    <copyright>Copyright 2021</copyright>
+    <authors>Verisk</authors>
+    <description>Chief.Technology.Officer.Assistant.Conversational.API</description>
+  </metadata>
+  <files>
+	<file src="**" target="app/" />
+  </files>
+</package>
