@@ -11,7 +11,7 @@ class AWSClass:
         self.region = config.region
         self.session = boto3.session.Session(region_name=self.region)
         # below line needs to be uncommented if testing the code in local environment 
-        self.session = boto3.session.Session(region_name=self.region, profile_name='isonp')
+        # self.session = boto3.session.Session(region_name=self.region, profile_name='isonp')
         #self.session = boto3.Session(profile_name='default')
         self.config = Config(
             retries=dict(

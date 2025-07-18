@@ -2,8 +2,8 @@ import os
 import re
 
 #for dev env
-from dotenv import load_dotenv
-load_dotenv('./src/config/dev.env')
+# from dotenv import load_dotenv
+# load_dotenv('./src/config/dev.env')
 
 env_variable_list = ['API_VERSION', 'REGION', 'OPENAPI_VERSION'
                      ,'OPENSEARCH:PORT', 'INDEX_NAME', 'OPENSEARCH:HOST','BEDROCK_URL_ENDPOINT',
