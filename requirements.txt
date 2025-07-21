@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 aiohappyeyeballs==2.6.1
 aiohttp==3.11.16
 aiosignal==1.3.2
@@ -61,14 +60,3 @@ urllib3==2.4.0
 uvicorn==0.34.1
 yarl==1.19.0
 zstandard==0.23.0
-=======
-fastapi
-uvicorn
-requests-aws4auth
-opensearch-py
-langchain-community
-langchain-core
-botocore
-boto3
-requests
->>>>>>> 6e9d0cf97540872d4c388c31ac6397ad1a273331
