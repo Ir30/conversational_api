@@ -5,6 +5,7 @@ import traceback
 import uuid
 from src.services.model import Chat
 from src.utils import helper
+from src.config import config
 
 router = APIRouter()
 
@@ -17,7 +18,7 @@ async def chat_endpoint(request: ChatModel):
         question = helper.input_sanitize(request.user_prompt)
         print(question)
         res = await chat.converse(question)
-        return {'status': 'Document fetching Sucessful', 'response': res}
+        return {'status': 'Response Generated', 'response': res}
 
     except Exception as e:
         traceback.print_exc(e)
