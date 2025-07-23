@@ -5,14 +5,14 @@ from src.config import config
 import base64
 
 
-
 class AWSClass:
     def __init__(self):
+        print(config.region)
         self.region = config.region
         self.session = boto3.session.Session(region_name=self.region)
         # below line needs to be uncommented if testing the code in local environment 
-        # self.session = boto3.session.Session(region_name=self.region, profile_name='isonp')
-        #self.session = boto3.Session(profile_name='default')
+        self.session = boto3.session.Session(region_name=self.region, profile_name='default')
+        #self.session = boto3.session.Session(region_name=self.region)
         self.config = Config(
             retries=dict(
                 max_attempts=10

@@ -9,6 +9,8 @@ import src.utils.logging_helper as logging_helper
 import src.config.config as config
 from routes.chat import router
 
+print(config.index_name)
+
 
 logger = logging_helper.setup_logging()
 logger.info("Starting the application")
@@ -30,21 +32,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-#Downgrading the Document OpenAPI version from 3.1.0 to specified version
-def custom_openapi():
-    if app.openapi_schema:
-        return app.openapi_schema
-    openapi_schema = get_openapi(
-        title="FastAPI",
-        version=config.api_version,
-        openapi_version=config.openapi_version,
-        routes=app.routes,
-    )
-    app.openapi_schema = openapi_schema
-    return app.openapi_schema
-
-app.openapi = custom_openapi
-
+##Downgrading the Document OpenAPI version from 3.1.0 to specified version
+#def custom_openapi():
+#    if app.openapi_schema:
+#        return app.openapi_schema
+#    openapi_schema = get_openapi(
+#        title="FastAPI",
+#        version=config.api_version,
+#        openapi_version=config.openapi_version,
+#        routes=app.routes,
+#    )
+#    app.openapi_schema = openapi_schema
+#    return app.openapi_schema
+#
+#app.openapi = custom_openapi
+#
 @app.get("/health")
 async def get_health():
     return ResponseHandler.create_valid_response_with_body("Healthy")

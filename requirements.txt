@@ -60,12 +60,3 @@ urllib3==2.4.0
 uvicorn==0.34.1
 yarl==1.19.0
 zstandard==0.23.0
-fastapi
-uvicorn
-requests-aws4auth
-opensearch-py
-langchain-community
-langchain-core
-botocore
-boto3
-requests
