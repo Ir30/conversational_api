@@ -1,0 +1,46 @@
+from src.utils import prompts
+from src.config import config
+from langchain_aws import ChatBedrock
+from src.auth.aws import AWSClass
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough,RunnableLambda
+
+class Chains:
+    def __init__(self):
+        self.prompts = prompts
+        self.config = config
+
+        self.haiku_model_id = config.bedrock_haiku_model_id
+        self.sonnet_model_id = config.bedrock_sonnet_model_id
+
+        self.bedrock_client = AWSClass().get_bedrock_client()
+
+        self.kwargs = {
+            "max_tokens": 3000,
+            "temperature": 0.0,
+            "top_k": 1,
+        }
+
+        self.haiku_model = ChatBedrock(client=self.bedrock_client,
+                                       model_id=self.haiku_model_id,
+                                       model_kwargs=self.kwargs,
+                                       provider='anthropic'
+                                       )
+        self.sonnet_model = ChatBedrock(client=self.bedrock_client,
+                                        model_id=self.sonnet_model_id,
+                                        model_kwargs=self.kwargs,
+                                        provider='anthropic'
+                                        )
+
+    def format_docs(self, docs):
+        return "\n\n".join(doc.page_content for doc in docs)    
+    
+    def question_answer(self,retriver_docs,question):
+        retriver = self.format_docs(retriver_docs)
+        rag_chain_from_docs = (
+                {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough()}
+                | self.prompts.QUESTION_ANSWER_PROMPT
+                | self.sonnet_model
+                | StrOutputParser()
+        )
+        return rag_chain_from_docs.ainvoke(question)

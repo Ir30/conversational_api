@@ -5,7 +5,7 @@ from src.db.osHelper import OpenSearchHelper, OSRetriver
 from functools import partial
 from langchain.retrievers import EnsembleRetriever
 import time
-
+from src.services.chains import Chains
 
 class QueryEngine():
     def __init__(self, embedding_function):
@@ -53,8 +53,9 @@ class Chat:
         self.error_count = 0
 
     async def converse(self, question):
-        res = await self.model(query=question)
-        return res
+        retriver_response = await self.model(query=question)
+        answer = await Chains().question_answer(retriver_docs=retriver_response,question=question)
+        return answer
 
     
 
