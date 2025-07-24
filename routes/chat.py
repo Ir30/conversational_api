@@ -26,7 +26,7 @@ async def chat_endpoint(request: ChatModel):
         return {'status': 'Response Generated', 'response': res}
 
     except Exception as e:
+        logger.info(f"Error in chat endpoint: {e}")
         traceback.print_exc(e)
-        logger.error(f"Error in chat endpoint: {e}")
         return ResponseHandler.create_internal_server_error_response(e)
 
