@@ -55,7 +55,7 @@ class Chat:
     async def converse(self, question):
         retriver_response = await self.model(query=question)
         answer = await Chains().question_answer(retriver_docs=retriver_response,question=question)
-        return answer
+        return answer, retriver_response
 
     
 
