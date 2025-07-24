@@ -21,12 +21,12 @@ async def chat_endpoint(request: ChatModel):
         question = helper.input_sanitize(request.user_prompt)
         print(question)
         logger.info(f"User Prompt: {question}")
-        res = await chat.converse(question)
-        logger.info(f"Response: {res}")
-        return {'status': 'Response Generated', 'response': res}
+        res, docs = await chat.converse(question)
+        logger.info(f"Response: {res}\nDocuments: {docs}")
+        return {'status': 'Response Generated', 'response': res, 'docs': docs}
 
     except Exception as e:
+        logger.info(f"Error in chat endpoint: {e}")
         traceback.print_exc(e)
-        logger.error(f"Error in chat endpoint: {e}")
         return ResponseHandler.create_internal_server_error_response(e)
 
