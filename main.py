@@ -7,7 +7,7 @@ from src.utils.response_handler import ResponseHandler
 from fastapi.openapi.utils import get_openapi
 import src.utils.logging_helper as logging_helper
 import src.config.config as config
-from routes.chat import router
+from routes import chat, process_document
 
 print(config.index_name)
 
@@ -21,8 +21,8 @@ middleware = [
 
 #app = FastAPI(middleware=middleware)
 app = FastAPI()
-app.include_router(router, tags=["chat"])
-
+app.include_router(chat.router, tags=["chat"])
+app.include_router(process_document.router, tags=["process_document"])
 
 app.add_middleware(
     CORSMiddleware,
