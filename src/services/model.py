@@ -1,11 +1,13 @@
 from src.auth.aws import AWSClass
 from langchain_aws import BedrockEmbeddings
 from src.config import config
+from src.utils import helper
 from src.db.osHelper import OpenSearchHelper, OSRetriver
 from functools import partial
 from langchain.retrievers import EnsembleRetriever
 import time
 from src.services.chains import Chains
+import asyncio
 
 class QueryEngine():
     def __init__(self, embedding_function):
@@ -46,16 +48,33 @@ class RetrievalAugmentedRunner:
 
 class Chat:
     def __init__(self, user_id, conversation_id):
-        self.model = RetrievalAugmentedRunner()      
+        self.model = RetrievalAugmentedRunner()
         self.memory = ""
         self.user_id = user_id
         self.conversation_id = conversation_id
         self.error_count = 0
 
-    async def converse(self, question):
+    async def converse(self, question, verbose=True):
         retriver_response = await self.model(query=question)
-        answer = await Chains().question_answer(retriver_docs=retriver_response,question=question)
+        answer = await Chains().question_answer(retriver_docs=retriver_response, question=question, verbose=verbose)
         return answer, retriver_response
+    
+    async def process_docs(self, questions: list):
+        loop = asyncio.get_event_loop()
+        responses = []
+
+        async def get_response(question):
+            question = helper.input_sanitize(question)
+            answer, _ = await self.converse(question, verbose=False)
+            return {
+                'question': question,
+                'answer': answer
+            }
+
+        tasks = [get_response(q) for q in questions]
+        responses = await asyncio.gather(*tasks)
+        return responses
+
 
     
 
