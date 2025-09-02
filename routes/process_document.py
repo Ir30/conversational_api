@@ -21,18 +21,8 @@ async def process_document_endpoint(request: DocumentRequest):
         conversation_id = str(uuid.uuid4())
         chat = Chat(user_id, conversation_id)
         results = []
-
-        for item in request.questions:
-            question = helper.input_sanitize(item.question)
-            # logger.info(f"Processing Question ID: {item.id}, Question: {question}")
-            res, docs = await chat.converse(question)
-            # logger.info(f"Response: {res}\nDocuments: {docs}")
-            results.append({
-                # "id": item.id,
-                "question": item.question,
-                "answer": res,
-                # "docs": docs
-            })
+        results = await chat.process_docs(request.questions)
+        logger.info(f"Response: {results}")
 
         return {"status": "Processed", "results": results}
 
