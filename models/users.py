@@ -1,0 +1,25 @@
+from typing import Optional
+from pydantic import BaseModel
+
+class ConversationModel(BaseModel):
+    user_id: str
+    conversation_id: str
+
+class GetConversationModel(ConversationModel):
+    conversation_id: Optional[str] = None
+
+class RateMessageRequest(BaseModel):
+    userId: str
+    conversationId: str
+    msgIndex: int
+    rating: Optional[int] = 0
+    comment: Optional[str] = ''
+
+class NameConversationRequest(BaseModel):
+    user_id: str
+    conversation_id: str
+    name: str
+
+class DeleteConversationRequest(BaseModel):
+    userId: str
+    conversationId: Optional[str] = ''
