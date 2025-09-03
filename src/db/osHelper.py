@@ -2,9 +2,8 @@ from src.config import config
 from src.auth.aws import AWSClass
 from opensearchpy import OpenSearch, RequestsHttpConnection
 from langchain_community.vectorstores import OpenSearchVectorSearch
-from typing import Dict
+from typing import Dict, Any, Callable, List, Mapping, Optional, Sequence, Union, cast
 from langchain_core.retrievers import BaseRetriever
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union, cast
 from langchain_core.documents import Document
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 import time
@@ -18,7 +17,6 @@ class OSRetriver(BaseRetriever):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-
         if self.content_field is None and self.document_mapper is None:
             raise ValueError("One of content_field or document_mapper must be defined.")
         if self.content_field is not None and self.document_mapper is not None:
@@ -26,7 +24,6 @@ class OSRetriver(BaseRetriever):
                 "Both content_field and document_mapper are defined. "
                 "Please provide only one."
             )
-        
         if not self.document_mapper:
             if isinstance(self.content_field, str):
                 self.document_mapper = self._single_field_mapper
@@ -51,7 +48,6 @@ class OSRetriver(BaseRetriever):
     
     def _single_field_mapper(self, hit: Mapping[str, Any]) -> Document:
         content = hit["_source"].pop(self.content_field)
-        # print(hit["_source"]["metadata"])
         return Document(page_content=content, metadata=hit["_source"]["metadata"])
     
     def _multi_field_mapper(self, hit: Mapping[str, Any]) -> Document:
@@ -70,14 +66,16 @@ class OpenSearchHelper:
 
     def os_client(self):
         os_client = OpenSearch(
-            hosts=[{'host':self.opensearch_url.replace('https://', ''), 'port': config.opensearch_port}],
-            http_auth = self.awsauth,
-            use_ssl = True,
-            verify_certs = True,
-            connection_class = RequestsHttpConnection)
+            hosts=[{'host': self.opensearch_url.replace('https://', ''), 'port': config.opensearch_port}],
+            http_auth=self.awsauth,
+            use_ssl=True,
+            verify_certs=True,
+            connection_class=RequestsHttpConnection,
+            timeout=30  # Increased timeout for slow network
+        )
         return os_client
     
-    def load_db(self, docs = []):
+    def load_db(self, docs=[]):
         docsearch = OpenSearchVectorSearch.from_documents(
             docs,
             self.embedding_function,
@@ -93,7 +91,7 @@ class OpenSearchHelper:
         )
         return docsearch
     
-    def check_if_index_exists(self, index_name: str) -> OpenSearch:
+    def check_if_index_exists(self, index_name: str) -> bool:
         exists = self.os_client().indices.exists(index_name)
         return exists
 
@@ -111,8 +109,33 @@ class OpenSearchHelper:
         )
         return docsearch
     
+    def bm25_query(self, search_query: str, size: int = 4) -> Dict:
+        query = {
+            "size": size,
+            "_source": ["text", "metadata.*"],
+            "query": {
+                "bool": {
+                    "must": [
+                        {"match": {
+                            "text": {
+                                "query": search_query,
+                                "analyzer": "english"
+                            }
+                        }},
+                        {"match": {
+                            "text": {
+                                "query": search_query,
+                                "boost": 3
+                            }
+                        }}
+                    ]
+                }
+            }
+        }
+        return query
+
     def extract_vector_query(self, search_query: str, size: int = 4, space_type: str = "cosinesimil") -> Dict:
-        vector = self.embedding_function.embed_query(search_query)  # same embeddings as for indexing
+        vector = self.embedding_function.embed_query(search_query)
         query = {
             "size": size,
             "_source": ["text", "metadata.*"],
@@ -134,29 +157,3 @@ class OpenSearchHelper:
             }
         }
         return query
-    
-    def bm25_query(self, search_query: str, size: int = 4) -> Dict:
-        query = {
-            "size": size,
-            "_source": ["text", "metadata.*"],
-            "query": {
-                "bool": {
-                    "must": [
-                        {"match": {
-                            "text": {
-                                "query": search_query,
-                                "analyzer":"english"
-                            }
-                        }},
-                        {"match": {
-                            "text": {
-                                "query": search_query,
-                                "boost": 3
-                            }
-                        }}
-                    ]
-                }
-            }
-        }
-        return query
-    

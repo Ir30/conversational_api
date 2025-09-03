@@ -35,12 +35,17 @@ class Chains:
     def format_docs(self, docs):
         return "\n\n".join(doc.page_content for doc in docs)    
     
-    def question_answer(self,retriver_docs,question):
+    def question_answer(self,retriver_docs,question, verbose=True):
         retriver = self.format_docs(retriver_docs)
+        if verbose:
+            prompt = self.prompts.QUESTION_ANSWER_PROMPT
+        else:
+            prompt = self.prompts.QUESTION_ANSWER_PROMPT2
         rag_chain_from_docs = (
                 {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough()}
-                | self.prompts.QUESTION_ANSWER_PROMPT
+                | prompt
                 | self.sonnet_model
                 | StrOutputParser()
         )
         return rag_chain_from_docs.ainvoke(question)
+

@@ -8,6 +8,9 @@ from fastapi.openapi.utils import get_openapi
 import src.utils.logging_helper as logging_helper
 import src.config.config as config
 from routes.chat import router
+from routes.chat import router as chat_router
+from routes.user import router as user_router
+from routes import chat, process_document
 
 print(config.index_name)
 
@@ -21,7 +24,10 @@ middleware = [
 
 #app = FastAPI(middleware=middleware)
 app = FastAPI()
-app.include_router(router, tags=["chat"])
+app.include_router(chat.router, tags=["chat"])
+app.include_router(process_document.router, tags=["process_document"])
+app.include_router(chat_router)
+app.include_router(user_router)
 
 
 app.add_middleware(
