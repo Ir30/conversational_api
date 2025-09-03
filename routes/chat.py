@@ -7,6 +7,11 @@ from src.services.model import Chat
 from src.utils import helper
 from src.config import config
 import logging
+from src.db.redisHelper import RedisHelper
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+redis_helper = RedisHelper()
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -19,12 +24,12 @@ async def chat_endpoint(request: ChatModel):
         logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}")
         chat = Chat(user_id, conversation_id)
         question = helper.input_sanitize(request.user_prompt)
-        # print(question)
+        print(question)
         logger.info(f"User Prompt: {question}")
         res, docs = await chat.converse(question, verbose=True)
         logger.info(f"Response: {res}\nDocuments: {docs}")
         # logger.info(f"Response: {res}")
-        return {'status': 'Response Generated', 'response': res, 'docs': docs}
+        return {'status': 'Response Generated','conversation_id': conversation_id, 'response': res, 'docs': docs}
 
     except Exception as e:
         logger.info(f"Error in chat endpoint: {e}")

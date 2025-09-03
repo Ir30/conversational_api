@@ -1,0 +1,109 @@
+import json
+import time
+import redis
+from src.auth.aws import AWSClass
+from src.auth.vaultapi import VaultApi
+import src.config.config as config
+
+class RedisHelper:
+    def __init__(self, aws_class=AWSClass()):
+        # Get Redis password from Vault
+        response = VaultApi(aws_class).get_kv(config.env_variable.get('REDIS_VAULT_PATH'))
+        try:
+            data = response.json()
+        except Exception as e:
+            print("Vault raw response:", response.text)
+            raise Exception(f"Failed to parse Vault response as JSON: {e}\nRaw response: {response.text}")
+        kv_auth = (
+            data.get('data', {})
+            .get('data', {})
+            .get('credential', {})
+            .get('auth')
+        )
+        self.redis_client = redis.Redis(
+            host=config.env_variable.get('REDIS:HOST'),
+            port=int(config.env_variable.get('REDIS:PORT')),
+            password=kv_auth,
+            ssl=True,
+            decode_responses=True,
+            socket_connect_timeout=0.1,
+            socket_timeout=2
+        )
+
+    def get_client(self):
+        return self.redis_client
+
+    def add_conversation(self, user_id, conversation_id, user_msg, bot_msg, ts=None):
+        ts = ts if ts else time.time()
+        data = {
+            'userMsg': user_msg,
+            'botMsg': bot_msg,
+            'time': time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(ts)),
+            'rating': 0,
+            'comment': ''
+        }
+        self.redis_client.rpush(f'{user_id}:{conversation_id}', json.dumps(data))
+        self.redis_client.zadd(f'{user_id}:active', {conversation_id: ts})
+
+    def get_conversation(self, user_id, conversation_id):
+        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}', 0, -1)
+        return [json.loads(msg) for msg in messages]
+
+    def get_conversation_name(self, user_id, conversation_id):
+        return self.redis_client.get(f'{user_id}:{conversation_id}:name')
+
+    def name_conversation(self, user_id, conversation_id, name):
+        return self.redis_client.set(f'{user_id}:{conversation_id}:name', name)
+
+    def get_user_conversations(self, user_id, conversation_ids=None):
+        if not conversation_ids:
+            conversation_ids = self.redis_client.zrange(f'{user_id}:active', 0, -1)
+        conversations = []
+        for conversation_id in conversation_ids:
+            conversation_data = self.get_conversation(user_id, conversation_id)
+            conversation_name = self.get_conversation_name(user_id, conversation_id)
+            conversations.append({
+                'conversation_id': conversation_id,
+                'name': conversation_name,
+                'content': conversation_data
+            })
+        return conversations
+
+    def rate_msg(self, user_id, conversation_id, msg_index, rating=0, comment=""):
+        redis_key = f"{user_id}:{conversation_id}"
+        msg_str = self.redis_client.lindex(redis_key, msg_index)
+        if msg_str is None:
+            raise ValueError(f"Message at index {msg_index} not found in conversation {redis_key}.")
+        msg = json.loads(msg_str)
+        msg['rating'] = rating
+        msg['comment'] = comment or msg.get('comment', "")
+        return self.redis_client.lset(redis_key, msg_index, json.dumps(msg))
+
+    def del_conversation(self, user_id, conversation_id):
+        self.redis_client.zrem(f'{user_id}:active', conversation_id)
+        self.redis_client.zadd(f'{user_id}:inactive', {conversation_id: time.time()})
+        return self.redis_client.rename(f'{user_id}:{conversation_id}', f'{user_id}:{conversation_id}:deleted')
+
+    def del_all_conversations(self, user_id):
+        conversations = self.get_user_conversations(user_id)
+        for conversation in conversations:
+            conversation_id = conversation['conversation_id']
+            self.del_conversation(user_id, conversation_id)
+        return conversations
+
+    def get_deleted_conversation(self, user_id, conversation_id):
+        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}:deleted', 0, -1)
+        return [json.loads(msg) for msg in messages]
+
+    def get_conversation_recent(self, user_id, conversation_id, n=3):
+        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}', -n, -1)
+        return [json.loads(msg) for msg in messages]
+
+    def _flush(self):
+        return self.redis_client.flushdb()
+
+if __name__ == "__main__":
+    redis = RedisHelper()
+    redis_client = redis.get_client()
+    for user_key in redis_client.scan_iter("test_user:active*"):
+        print(user_key)

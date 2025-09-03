@@ -8,6 +8,7 @@ from langchain.retrievers import EnsembleRetriever
 import time
 from src.services.chains import Chains
 import asyncio
+from src.db.redisHelper import RedisHelper
 
 class QueryEngine():
     def __init__(self, embedding_function):
@@ -53,10 +54,12 @@ class Chat:
         self.user_id = user_id
         self.conversation_id = conversation_id
         self.error_count = 0
+        self.redis = RedisHelper()
 
     async def converse(self, question, verbose=True):
         retriver_response = await self.model(query=question)
         answer = await Chains().question_answer(retriver_docs=retriver_response, question=question, verbose=verbose)
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer)
         return answer, retriver_response
     
     async def process_docs(self, questions: list):
