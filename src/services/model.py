@@ -12,6 +12,7 @@ from src.db.redisHelper import RedisHelper
 from src.utils import prompts
 import logging
 import re
+from src.utils.process_docs_prompts import MULTIPLE_CHOICE_PROMPT, TEXT_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -97,28 +98,39 @@ class Chat:
         # Remove followup tags
         answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
         res['answer'] = answer
-        
         return res    
     
-    
-    async def process_docs(self, questions: list):
-        loop = asyncio.get_event_loop()
-        responses = []
-
-        async def get_response(question):
-            question = helper.input_sanitize(question)
-            response = await self.converse(question, verbose=False)
+    async def get_response_by_type(self, qitem):
+        question = helper.input_sanitize(qitem.question)
+        qtype = getattr(qitem, "question_type", None) or "text"
+        if qtype == "multiple_choice" and hasattr(qitem, "choices") and qitem.choices:
+            prompt = MULTIPLE_CHOICE_PROMPT.format(
+                question=question,
+                choices=", ".join(qitem.choices)
+            )
+            answer_obj = await self.converse(prompt, verbose=False)
+            answer = answer_obj.get('answer') if isinstance(answer_obj, dict) else answer_obj
+            status_code = answer_obj.get('status_code', 200) if isinstance(answer_obj, dict) else 200
             return {
                 'question': question,
-                'answer': response.get('answer'),
-                'status_code': response.get('status_code')
+                'choices': qitem.choices,
+                'answer': answer,
+                'type': 'multiple_choice',
+                'status_code': status_code
+            }
+        else:
+            prompt = TEXT_PROMPT.format(question=question)
+            answer_obj = await self.converse(prompt, verbose=False)
+            answer = answer_obj.get('answer') if isinstance(answer_obj, dict) else answer_obj
+            status_code = answer_obj.get('status_code', 200) if isinstance(answer_obj, dict) else 200
+            return {
+                'question': question,
+                'answer': answer,
+                'type': 'text',
+                'status_code': status_code
             }
 
-        tasks = [get_response(q) for q in questions]
+    async def process_docs(self, questions: list):
+        tasks = [self.get_response_by_type(q) for q in questions]
         responses = await asyncio.gather(*tasks)
         return responses
-
-
-    
-
-   
