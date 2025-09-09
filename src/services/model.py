@@ -9,11 +9,17 @@ import time
 from src.services.chains import Chains
 import asyncio
 from src.db.redisHelper import RedisHelper
+from src.utils import prompts
+import logging
+import re
+
+logger = logging.getLogger(__name__)
 
 class QueryEngine():
     def __init__(self, embedding_function):
         self.embedding_function = embedding_function
         self.opensearch_url = config.opensearch_host
+        self.prompts = prompts
 
     def construct_retriever(self, size):
         os_helper = OpenSearchHelper(self.embedding_function)
@@ -36,16 +42,39 @@ class QueryEngine():
         end = time.perf_counter()
         print(f"Retrieval completed in {end-start} seconds.")
         return docs
-    
+
+    async def query(self, query, verbose=True):
+
+        # Check for empty input
+        if not query or not str(query).strip():
+            result_ = {
+                "context": [],
+                "question": query,
+                "answer": self.prompts.input_mismatch_response,
+                "status_code": 400
+            }
+            logger.warning("Received empty or unexpected input for query.")
+            return result_
+        
+        retriver_response = await self.retrieve_documents(query)
+        st = time.time()
+        result_ = {"context": retriver_response, "question": query}
+        answer = await Chains().question_answer(retriver_docs=retriver_response, question=query, verbose=verbose)
+        result_["answer"] = answer
+        et = time.time()
+        logger.info("RAG chain completed in {} seconds.".format(et - st))
+        result_["status_code"] = 200
+        return result_
+
 class RetrievalAugmentedRunner:
     def __init__(self):
         bedrock_client = AWSClass().get_bedrock_client()
         self.embedding_function = BedrockEmbeddings(client=bedrock_client,
                                                model_id="amazon.titan-embed-text-v2:0")
 
-    async def __call__(self, query):
+    async def __call__(self, query, verbose=True):
         query_engine = QueryEngine(self.embedding_function)
-        return await query_engine.retrieve_documents(query)
+        return await query_engine.query(query, verbose)
 
 class Chat:
     def __init__(self, user_id, conversation_id):
@@ -57,10 +86,20 @@ class Chat:
         self.redis = RedisHelper()
 
     async def converse(self, question, verbose=True):
-        retriver_response = await self.model(query=question)
-        answer = await Chains().question_answer(retriver_docs=retriver_response, question=question, verbose=verbose)
-        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer)
-        return answer, retriver_response
+        res = {}
+        res = await self.model(query=question, verbose=verbose)
+        res = self.process_response(question, res)
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer')) 
+        return res
+    
+    def process_response(self, question, res):
+        answer = res['answer']
+        # Remove followup tags
+        answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
+        res['answer'] = answer
+        
+        return res    
+    
     
     async def process_docs(self, questions: list):
         loop = asyncio.get_event_loop()
@@ -68,10 +107,11 @@ class Chat:
 
         async def get_response(question):
             question = helper.input_sanitize(question)
-            answer, _ = await self.converse(question, verbose=False)
+            response = await self.converse(question, verbose=False)
             return {
                 'question': question,
-                'answer': answer
+                'answer': response.get('answer'),
+                'status_code': response.get('status_code')
             }
 
         tasks = [get_response(q) for q in questions]

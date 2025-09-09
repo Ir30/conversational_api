@@ -28,7 +28,7 @@ Please provide a response following the instructions below:
 - Only the followup question should be inside <followup></followup> for clarification.
 - Do NOT add phrases such as "According to the documents", "according to document #2", "Based on document #1", or similar references to the documents in your response.
 - If you do not have follow up question and you are unable to generate an answer using the provided documents, respond instead with this message: 
-"<Not able to generate response>I'm unable to confidently respond to your question right now. Please rephrase your question or create a new conversation to explore a different topic.</Not able to generate response>" and nothing else.
+"<followup>I'm unable to confidently respond to your question right now. Please rephrase your question or create a new conversation to explore a different topic.</followup>"
 <instructions>
 
 Here is the user's question:
@@ -57,7 +57,7 @@ Please provide a response following the instructions below:
 - Do NOT include anything in your response that you are not confident about.
 - Do NOT add phrases such as "According to the documents", "according to document #2", "Based on document #1", or similar references to the documents in your response.
 - If you do not have follow up question and you are unable to generate an answer using the provided documents, respond instead with this message: 
-"<Not able to generate response>I'm unable to confidently respond to your question right now. Please rephrase your question or create a new conversation to explore a different topic.</Not able to generate response>" and nothing else.
+"<followup>I'm unable to confidently respond to your question right now. Please rephrase your question or create a new conversation to explore a different topic.</followup>"
 <instructions>
 
 Here is the user's question:
@@ -68,3 +68,7 @@ qa_messages2= [
     HumanMessagePromptTemplate.from_template(qa_human_prompt2),
 ]
 QUESTION_ANSWER_PROMPT2 = ChatPromptTemplate.from_messages(qa_messages2)
+
+input_mismatch_response = """
+Input mismatch: The input question is empty or not expected.
+"""
