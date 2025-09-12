@@ -33,9 +33,9 @@ async def get_conversations(request: GetConversationModel):
 @router.post("/rateMsg")
 async def rate_message(request: RateMessageRequest):
     try:
-        user_id = request.userId
-        conversation_id = request.conversationId
-        msg_index = request.msgIndex
+        user_id = request.user_id
+        conversation_id = request.conversation_id
+        msg_index = request.msg_index
         rating = request.rating
         comment = request.comment
 
@@ -52,8 +52,8 @@ async def rate_message(request: RateMessageRequest):
 @router.delete("/conversation")
 async def delete_conversation(request: DeleteConversationRequest):
     try:
-        user_id = request.userId
-        conversation_id = request.conversationId
+        user_id = request.user_id
+        conversation_id = request.conversation_id
         redis = RedisHelper()
         if conversation_id == 'all':
             redis.del_all_conversations(user_id)

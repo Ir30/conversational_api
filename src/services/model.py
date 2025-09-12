@@ -103,31 +103,34 @@ class Chat:
     async def get_response_by_type(self, qitem):
         question = helper.input_sanitize(qitem.question)
         qtype = getattr(qitem, "question_type", None) or "text"
+        # Retrieve context documents
+        context_docs = await self.model.embedding_function.retrieve_documents(question)
         if qtype == "multiple_choice" and hasattr(qitem, "choices") and qitem.choices:
             prompt = MULTIPLE_CHOICE_PROMPT.format(
                 question=question,
                 choices=", ".join(qitem.choices)
             )
-            answer_obj = await self.converse(prompt, verbose=False)
-            answer = answer_obj.get('answer') if isinstance(answer_obj, dict) else answer_obj
-            status_code = answer_obj.get('status_code', 200) if isinstance(answer_obj, dict) else 200
+            # Use context_docs in answer generation
+            answer = await Chains().question_answer(
+                retriver_docs=context_docs, question=prompt, verbose=False
+            )
             return {
                 'question': question,
                 'choices': qitem.choices,
                 'answer': answer,
                 'type': 'multiple_choice',
-                'status_code': status_code
+                'status_code': 200
             }
         else:
             prompt = TEXT_PROMPT.format(question=question)
-            answer_obj = await self.converse(prompt, verbose=False)
-            answer = answer_obj.get('answer') if isinstance(answer_obj, dict) else answer_obj
-            status_code = answer_obj.get('status_code', 200) if isinstance(answer_obj, dict) else 200
+            answer = await Chains().question_answer(
+                retriver_docs=context_docs, question=prompt, verbose=False
+            )
             return {
                 'question': question,
                 'answer': answer,
                 'type': 'text',
-                'status_code': status_code
+                'status_code': 200
             }
 
     async def process_docs(self, questions: list):

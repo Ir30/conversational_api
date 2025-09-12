@@ -9,9 +9,9 @@ class GetConversationModel(ConversationModel):
     conversation_id: Optional[str] = None
 
 class RateMessageRequest(BaseModel):
-    userId: str
-    conversationId: str
-    msgIndex: int
+    user_id: str
+    conversation_id: str
+    msg_index: int
     rating: Optional[int] = 0
     comment: Optional[str] = ''
 
@@ -21,5 +21,5 @@ class NameConversationRequest(BaseModel):
     name: str
 
 class DeleteConversationRequest(BaseModel):
-    userId: str
-    conversationId: Optional[str] = ''
+    user_id: str
+    conversation_id: Optional[str] = ''
