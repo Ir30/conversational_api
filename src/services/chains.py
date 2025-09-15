@@ -1,4 +1,4 @@
-from src.utils import prompts
+from src.utils import prompts, extraction_prompt
 from src.config import config
 from langchain_aws import ChatBedrock
 from src.auth.aws import AWSClass
@@ -8,6 +8,7 @@ from langchain_core.runnables import RunnablePassthrough,RunnableLambda
 class Chains:
     def __init__(self):
         self.prompts = prompts
+        self.extraction_prompt = extraction_prompt
         self.config = config
 
         self.haiku_model_id = config.bedrock_haiku_model_id
@@ -48,4 +49,17 @@ class Chains:
                 | StrOutputParser()
         )
         return rag_chain_from_docs.ainvoke(question)
+    
+    async def extract_questions(self, input_text):
+        extraction_prompt = self.extraction_prompt.QUESTION_EXTRACTION_PROMPT
+        
+        extraction_chain = (
+            {'input_text': RunnablePassthrough()} 
+            | extraction_prompt
+            | self.sonnet_model
+            | StrOutputParser()
+        )
+        
+        result = await extraction_chain.ainvoke(input_text)
+        return result
 
