@@ -12,6 +12,7 @@ from src.db.redisHelper import RedisHelper
 import shutil
 from tempfile import NamedTemporaryFile
 import os
+import json
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -30,21 +31,10 @@ async def extraction_endpoint(file: UploadFile = File(...)):
             temp_file_path = tmp.name
             shutil.copyfileobj(file.file, tmp)
         docs = helper.load_document(temp_file_path)
-        # print(docs)
         result = await Chains().extract_questions(docs)
-        print(result)
+        response = json.loads(result)
 
-        return ResponseHandler.create_valid_response_with_body({"extracted_questions": result})
-        
-
-        
-        # file_path = [file.filename]  # Replace with actual file paths after saving uploaded files
-        # docs.extend(load_document(file_path))
-
-        # # Process documents
-        # if not docs:
-        #     # print("No documents found to process")
-        #     return ResponseHandler.create_invalid_response("No documents found to process")
+        return ResponseHandler.create_valid_response_with_body({"Extracted Questions": response})
     except Exception as e:
         logger.error(f"Error occurred: {e}")
         return ResponseHandler.create_internal_server_error_response(e)

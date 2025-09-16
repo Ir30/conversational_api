@@ -13,6 +13,7 @@ class Chains:
 
         self.haiku_model_id = config.bedrock_haiku_model_id
         self.sonnet_model_id = config.bedrock_sonnet_model_id
+        self.sonnet_3_7_model_id = config.bedrock_sonnet_3_7_model_id
 
         self.bedrock_client = AWSClass().get_bedrock_client()
 
@@ -22,14 +23,27 @@ class Chains:
             "top_k": 1,
         }
 
+        self.extraction_kwargs = {
+            "max_tokens": 6000,
+            "temperature": 0.0,
+            "top_k": 1,
+        }
+        
+
         self.haiku_model = ChatBedrock(client=self.bedrock_client,
                                        model_id=self.haiku_model_id,
-                                       model_kwargs=self.kwargs,
+                                       model_kwargs=self.extraction_kwargs,
                                        provider='anthropic'
                                        )
         self.sonnet_model = ChatBedrock(client=self.bedrock_client,
                                         model_id=self.sonnet_model_id,
                                         model_kwargs=self.kwargs,
+                                        provider='anthropic'
+                                        )
+        
+        self.sonnet_extraction_model = ChatBedrock(client=self.bedrock_client,
+                                        model_id=self.sonnet_3_7_model_id,
+                                        model_kwargs=self.extraction_kwargs,
                                         provider='anthropic'
                                         )
 
@@ -56,7 +70,7 @@ class Chains:
         extraction_chain = (
             {'input_text': RunnablePassthrough()} 
             | extraction_prompt
-            | self.sonnet_model
+            | self.sonnet_extraction_model
             | StrOutputParser()
         )
         
