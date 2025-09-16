@@ -1,5 +1,4 @@
 from fastapi import APIRouter, UploadFile, File
-from models.extraction import ExtractionModel
 from src.utils.response_handler import ResponseHandler
 import traceback
 import uuid
