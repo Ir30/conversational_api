@@ -78,11 +78,12 @@ class RetrievalAugmentedRunner:
         return await query_engine.query(query, verbose)
 
 class Chat:
-    def __init__(self, user_id, conversation_id):
+    def __init__(self, user_id, conversation_id,chat_type):
         self.model = RetrievalAugmentedRunner()
         self.memory = ""
         self.user_id = user_id
         self.conversation_id = conversation_id
+        self.chat_type = chat_type
         self.error_count = 0
         self.redis = RedisHelper()
 
@@ -90,7 +91,7 @@ class Chat:
         res = {}
         res = await self.model(query=question, verbose=verbose)
         res = self.process_response(question, res)
-        self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer')) 
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer'),self.chat_type) 
         return res
     
     def process_response(self, question, res):
@@ -103,14 +104,14 @@ class Chat:
     async def get_response_by_type(self, qitem):
         question = helper.input_sanitize(qitem.question)
         qtype = getattr(qitem, "question_type", None) or "text"
-        # Retrieve context documents
-        context_docs = await self.model.embedding_function.retrieve_documents(question)
+        # Use QueryEngine to retrieve context documents
+        query_engine = QueryEngine(self.model.embedding_function)
+        context_docs = await query_engine.retrieve_documents(question)
         if qtype == "multiple_choice" and hasattr(qitem, "choices") and qitem.choices:
             prompt = MULTIPLE_CHOICE_PROMPT.format(
                 question=question,
                 choices=", ".join(qitem.choices)
             )
-            # Use context_docs in answer generation
             answer = await Chains().question_answer(
                 retriver_docs=context_docs, question=prompt, verbose=False
             )

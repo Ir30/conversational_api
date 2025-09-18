@@ -13,23 +13,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 redis_helper = RedisHelper()
 
-logger = logging.getLogger(__name__)
-router = APIRouter()
 
 @router.post('/chat')
 async def chat_endpoint(request: ChatModel):
     try:
         conversation_id = request.conversation_id or str(uuid.uuid4())
         user_id = request.user_id or 'test_user'
-        logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}")
-        chat = Chat(user_id, conversation_id)
+        chat_type = request.chat_type  
+        logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}, Chat Type: {chat_type}")
+        chat = Chat(user_id, conversation_id, chat_type)  
         question = helper.input_sanitize(request.user_prompt)
         logger.info(f"User Prompt: {question}")
         res  = await chat.converse(question, verbose=True)
         body = {
             "conversationId": conversation_id,
             "answer": res.get('answer'),
-            # "docs": docs
         }
         
         if res['status_code'] == 400:
