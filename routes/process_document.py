@@ -19,17 +19,12 @@ async def process_document_endpoint(request: DocumentRequest):
     try:
         user_id = "test_user"
         conversation_id = str(uuid.uuid4())
-        chat = Chat(user_id, conversation_id)
-        results = []
+        chat_type = "techops"  #put it as default for now
+        chat = Chat(user_id, conversation_id, chat_type)
         results = await chat.process_docs(request.questions)
         logger.info(f"Response: {results}")
-
         return {"status": "Processed", "results": results}
-
     except Exception as e:
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
-        return ResponseHandler.create_internal_server_error_response(e)
-        # return {"status": "error", "message": str(e)}
-
-
+        return ResponseHandler.create_internal_server_error_response(str(e))

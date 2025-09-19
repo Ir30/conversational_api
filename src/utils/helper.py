@@ -1,6 +1,13 @@
 import time
 import re
-
+import os
+import tempfile
+from langchain.schema import Document
+from langchain_community.document_loaders import (
+    PyPDFLoader,
+    Docx2txtLoader,
+    UnstructuredExcelLoader
+)
 
 def input_sanitize(input):
     sanitize = input
@@ -12,3 +19,40 @@ def input_sanitize(input):
     #remove spaces
     sanitize = re.sub(r'\s+', ' ', sanitize)
     return sanitize
+
+def allowed_file(filename):
+    ALLOWED_EXTENSIONS = {'pdf', 'docx', 'xlsx', 'xls'}
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+def load_document(file_path: str) -> str:
+    """
+    Loads a document from a file path based on extension.
+    Supports PDF, DOCX, TXT, MSG. Uses UnstructuredExcelLoader for XLSX/XLS.
+    Returns a list of Document objects.
+    """
+    _, file_extension = os.path.splitext(file_path.lower())
+    print(file_extension)
+    loader = None
+    docs = []
+    
+    try:
+        if file_extension == ".pdf":
+            loader = PyPDFLoader(file_path)
+            docs = loader.load()
+        elif file_extension == ".docx":
+            loader = Docx2txtLoader(file_path)
+            docs = loader.load()
+        elif file_extension in [".xlsx", ".xls"]:
+            loader = UnstructuredExcelLoader(
+                file_path, 
+                mode='elements',
+                encoding="utf-8")
+            docs = loader.load()
+        else:
+            print(f"Warning: load_document called with unsupported extension: {file_extension}")
+    except Exception as e:
+        print(f"Error loading {file_path}: {str(e)}")
+
+    # print(docs)
+    extracted_text = "\n\n".join([doc.page_content for doc in docs])
+    return extracted_text

@@ -9,11 +9,18 @@ import time
 from src.services.chains import Chains
 import asyncio
 from src.db.redisHelper import RedisHelper
+from src.utils import prompts
+import logging
+import re
+from src.utils.process_docs_prompts import MULTIPLE_CHOICE_PROMPT, TEXT_PROMPT
+
+logger = logging.getLogger(__name__)
 
 class QueryEngine():
     def __init__(self, embedding_function):
         self.embedding_function = embedding_function
         self.opensearch_url = config.opensearch_host
+        self.prompts = prompts
 
     def construct_retriever(self, size):
         os_helper = OpenSearchHelper(self.embedding_function)
@@ -36,49 +43,98 @@ class QueryEngine():
         end = time.perf_counter()
         print(f"Retrieval completed in {end-start} seconds.")
         return docs
-    
+
+    async def query(self, query, verbose=True):
+
+        # Check for empty input
+        if not query or not str(query).strip():
+            result_ = {
+                "context": [],
+                "question": query,
+                "answer": self.prompts.input_mismatch_response,
+                "status_code": 400
+            }
+            logger.warning("Received empty or unexpected input for query.")
+            return result_
+        
+        retriver_response = await self.retrieve_documents(query)
+        st = time.time()
+        result_ = {"context": retriver_response, "question": query}
+        answer = await Chains().question_answer(retriver_docs=retriver_response, question=query, verbose=verbose)
+        result_["answer"] = answer
+        et = time.time()
+        logger.info("RAG chain completed in {} seconds.".format(et - st))
+        result_["status_code"] = 200
+        return result_
+
 class RetrievalAugmentedRunner:
     def __init__(self):
         bedrock_client = AWSClass().get_bedrock_client()
         self.embedding_function = BedrockEmbeddings(client=bedrock_client,
                                                model_id="amazon.titan-embed-text-v2:0")
 
-    async def __call__(self, query):
+    async def __call__(self, query, verbose=True):
         query_engine = QueryEngine(self.embedding_function)
-        return await query_engine.retrieve_documents(query)
+        return await query_engine.query(query, verbose)
 
 class Chat:
-    def __init__(self, user_id, conversation_id):
+    def __init__(self, user_id, conversation_id,chat_type):
         self.model = RetrievalAugmentedRunner()
         self.memory = ""
         self.user_id = user_id
         self.conversation_id = conversation_id
+        self.chat_type = chat_type
         self.error_count = 0
         self.redis = RedisHelper()
 
     async def converse(self, question, verbose=True):
-        retriver_response = await self.model(query=question)
-        answer = await Chains().question_answer(retriver_docs=retriver_response, question=question, verbose=verbose)
-        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer)
-        return answer, retriver_response
+        res = {}
+        res = await self.model(query=question, verbose=verbose)
+        res = self.process_response(question, res)
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer'),self.chat_type) 
+        return res
     
-    async def process_docs(self, questions: list):
-        loop = asyncio.get_event_loop()
-        responses = []
-
-        async def get_response(question):
-            question = helper.input_sanitize(question)
-            answer, _ = await self.converse(question, verbose=False)
+    def process_response(self, question, res):
+        answer = res['answer']
+        # Remove followup tags
+        answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
+        res['answer'] = answer
+        return res    
+    
+    async def get_response_by_type(self, qitem):
+        question = helper.input_sanitize(qitem.question)
+        qtype = getattr(qitem, "question_type", None) or "text"
+        # Use QueryEngine to retrieve context documents
+        query_engine = QueryEngine(self.model.embedding_function)
+        context_docs = await query_engine.retrieve_documents(question)
+        if qtype == "multiple_choice" and hasattr(qitem, "choices") and qitem.choices:
+            prompt = MULTIPLE_CHOICE_PROMPT.format(
+                question=question,
+                choices=", ".join(qitem.choices)
+            )
+            answer = await Chains().question_answer(
+                retriver_docs=context_docs, question=prompt, verbose=False
+            )
             return {
                 'question': question,
-                'answer': answer
+                'choices': qitem.choices,
+                'answer': answer,
+                'type': 'multiple_choice',
+                'status_code': 200
+            }
+        else:
+            prompt = TEXT_PROMPT.format(question=question)
+            answer = await Chains().question_answer(
+                retriver_docs=context_docs, question=prompt, verbose=False
+            )
+            return {
+                'question': question,
+                'answer': answer,
+                'type': 'text',
+                'status_code': 200
             }
 
-        tasks = [get_response(q) for q in questions]
+    async def process_docs(self, questions: list):
+        tasks = [self.get_response_by_type(q) for q in questions]
         responses = await asyncio.gather(*tasks)
         return responses
-
-
-    
-
-   

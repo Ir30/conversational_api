@@ -7,7 +7,6 @@ import src.config.config as config
 
 class RedisHelper:
     def __init__(self, aws_class=AWSClass()):
-        # Get Redis password from Vault
         response = VaultApi(aws_class).get_kv(config.env_variable.get('REDIS_VAULT_PATH'))
         try:
             data = response.json()
@@ -33,7 +32,7 @@ class RedisHelper:
     def get_client(self):
         return self.redis_client
 
-    def add_conversation(self, user_id, conversation_id, user_msg, bot_msg, ts=None):
+    def add_conversation(self, user_id, conversation_id, user_msg, bot_msg, chat_type, ts=None):
         ts = ts if ts else time.time()
         data = {
             'userMsg': user_msg,
@@ -42,11 +41,14 @@ class RedisHelper:
             'rating': 0,
             'comment': ''
         }
-        self.redis_client.rpush(f'{user_id}:{conversation_id}', json.dumps(data))
-        self.redis_client.zadd(f'{user_id}:active', {conversation_id: ts})
+        conv_key = f'{user_id}:{chat_type}:{conversation_id}'
+        active_key = f'{user_id}:{chat_type}:active'
+        self.redis_client.rpush(conv_key, json.dumps(data))
+        self.redis_client.zadd(active_key, {conversation_id: ts})
 
-    def get_conversation(self, user_id, conversation_id):
-        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}', 0, -1)
+    def get_conversation(self, user_id, conversation_id, chat_type):
+        conv_key = f'{user_id}:{chat_type}:{conversation_id}'
+        messages = self.redis_client.lrange(conv_key, 0, -1)
         return [json.loads(msg) for msg in messages]
 
     def get_conversation_name(self, user_id, conversation_id):
@@ -55,12 +57,13 @@ class RedisHelper:
     def name_conversation(self, user_id, conversation_id, name):
         return self.redis_client.set(f'{user_id}:{conversation_id}:name', name)
 
-    def get_user_conversations(self, user_id, conversation_ids=None):
+    def get_user_conversations(self, user_id, chat_type, conversation_ids=None):
+        active_key = f'{user_id}:{chat_type}:active'
         if not conversation_ids:
-            conversation_ids = self.redis_client.zrange(f'{user_id}:active', 0, -1)
+            conversation_ids = self.redis_client.zrange(active_key, 0, -1)
         conversations = []
         for conversation_id in conversation_ids:
-            conversation_data = self.get_conversation(user_id, conversation_id)
+            conversation_data = self.get_conversation(user_id, conversation_id, chat_type)
             conversation_name = self.get_conversation_name(user_id, conversation_id)
             conversations.append({
                 'conversation_id': conversation_id,
@@ -79,24 +82,28 @@ class RedisHelper:
         msg['comment'] = comment or msg.get('comment', "")
         return self.redis_client.lset(redis_key, msg_index, json.dumps(msg))
 
-    def del_conversation(self, user_id, conversation_id):
-        self.redis_client.zrem(f'{user_id}:active', conversation_id)
-        self.redis_client.zadd(f'{user_id}:inactive', {conversation_id: time.time()})
-        return self.redis_client.rename(f'{user_id}:{conversation_id}', f'{user_id}:{conversation_id}:deleted')
+    def del_conversation(self, user_id, conversation_id, chat_type):
+        active_key = f'{user_id}:{chat_type}:active'
+        inactive_key = f'{user_id}:{chat_type}:inactive'
+        conv_key = f'{user_id}:{chat_type}:{conversation_id}'
+        deleted_key = f'{conv_key}:deleted'
+        self.redis_client.zrem(active_key, conversation_id)
+        self.redis_client.zadd(inactive_key, {conversation_id: time.time()})
+        return self.redis_client.rename(conv_key, deleted_key)
 
-    def del_all_conversations(self, user_id):
-        conversations = self.get_user_conversations(user_id)
+    def del_all_conversations(self, user_id, chat_type):
+        conversations = self.get_user_conversations(user_id, chat_type)
         for conversation in conversations:
             conversation_id = conversation['conversation_id']
-            self.del_conversation(user_id, conversation_id)
+            self.del_conversation(user_id, conversation_id, chat_type)
         return conversations
 
-    def get_deleted_conversation(self, user_id, conversation_id):
-        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}:deleted', 0, -1)
+    def get_deleted_conversation(self, user_id, conversation_id, chat_type):
+        messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}:deleted', 0, -1)
         return [json.loads(msg) for msg in messages]
 
-    def get_conversation_recent(self, user_id, conversation_id, n=3):
-        messages = self.redis_client.lrange(f'{user_id}:{conversation_id}', -n, -1)
+    def get_conversation_recent(self, user_id, conversation_id, chat_type, n=3):
+        messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}', -n, -1)
         return [json.loads(msg) for msg in messages]
 
     def _flush(self):
@@ -105,5 +112,5 @@ class RedisHelper:
 if __name__ == "__main__":
     redis = RedisHelper()
     redis_client = redis.get_client()
-    for user_key in redis_client.scan_iter("test_user:active*"):
+    for user_key in redis_client.scan_iter("test_user:*:active*"):
         print(user_key)

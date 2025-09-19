@@ -1,4 +1,4 @@
-from src.utils import prompts
+from src.utils import prompts, extraction_prompt
 from src.config import config
 from langchain_aws import ChatBedrock
 from src.auth.aws import AWSClass
@@ -8,10 +8,12 @@ from langchain_core.runnables import RunnablePassthrough,RunnableLambda
 class Chains:
     def __init__(self):
         self.prompts = prompts
+        self.extraction_prompt = extraction_prompt
         self.config = config
 
         self.haiku_model_id = config.bedrock_haiku_model_id
         self.sonnet_model_id = config.bedrock_sonnet_model_id
+        self.sonnet_3_7_model_id = config.bedrock_sonnet_3_7_model_id
 
         self.bedrock_client = AWSClass().get_bedrock_client()
 
@@ -21,14 +23,27 @@ class Chains:
             "top_k": 1,
         }
 
+        self.extraction_kwargs = {
+            "max_tokens": 6000,
+            "temperature": 0.0,
+            "top_k": 1,
+        }
+        
+
         self.haiku_model = ChatBedrock(client=self.bedrock_client,
                                        model_id=self.haiku_model_id,
-                                       model_kwargs=self.kwargs,
+                                       model_kwargs=self.extraction_kwargs,
                                        provider='anthropic'
                                        )
         self.sonnet_model = ChatBedrock(client=self.bedrock_client,
                                         model_id=self.sonnet_model_id,
                                         model_kwargs=self.kwargs,
+                                        provider='anthropic'
+                                        )
+        
+        self.sonnet_extraction_model = ChatBedrock(client=self.bedrock_client,
+                                        model_id=self.sonnet_3_7_model_id,
+                                        model_kwargs=self.extraction_kwargs,
                                         provider='anthropic'
                                         )
 
@@ -48,4 +63,17 @@ class Chains:
                 | StrOutputParser()
         )
         return rag_chain_from_docs.ainvoke(question)
+    
+    async def extract_questions(self, input_text):
+        extraction_prompt = self.extraction_prompt.QUESTION_EXTRACTION_PROMPT
+        
+        extraction_chain = (
+            {'input_text': RunnablePassthrough()} 
+            | extraction_prompt
+            | self.sonnet_extraction_model
+            | StrOutputParser()
+        )
+        
+        result = await extraction_chain.ainvoke(input_text)
+        return result
 
