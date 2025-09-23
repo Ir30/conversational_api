@@ -19,9 +19,8 @@ async def chat_endpoint(request: ChatModel):
     try:
         conversation_id = request.conversation_id or str(uuid.uuid4())
         user_id = request.user_id or 'test_user'
-        chat_type = request.chat_type  
-        logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}, Chat Type: {chat_type}")
-        chat = Chat(user_id, conversation_id, chat_type)  
+        logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}")
+        chat = Chat(user_id, conversation_id, 'cto')  
         question = helper.input_sanitize(request.user_prompt)
         logger.info(f"User Prompt: {question}")
         res  = await chat.converse(question, verbose=True)
