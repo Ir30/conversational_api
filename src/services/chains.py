@@ -4,6 +4,7 @@ from langchain_aws import ChatBedrock
 from src.auth.aws import AWSClass
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough,RunnableLambda
+import secrets
 
 class Chains:
     def __init__(self):
@@ -52,12 +53,14 @@ class Chains:
     
     def question_answer(self,retriver_docs,question, verbose=True):
         retriver = self.format_docs(retriver_docs)
+        salt = secrets.token_hex(8)
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
         else:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT2
+            
         rag_chain_from_docs = (
-                {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough()}
+                {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)}
                 | prompt
                 | self.sonnet_model
                 | StrOutputParser()
@@ -65,10 +68,10 @@ class Chains:
         return rag_chain_from_docs.ainvoke(question)
     
     async def extract_questions(self, input_text):
+        salt = secrets.token_hex(8)
         extraction_prompt = self.extraction_prompt.QUESTION_EXTRACTION_PROMPT
-        
         extraction_chain = (
-            {'input_text': RunnablePassthrough()} 
+            {'input_text': RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)} 
             | extraction_prompt
             | self.sonnet_extraction_model
             | StrOutputParser()

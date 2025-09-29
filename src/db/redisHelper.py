@@ -47,7 +47,7 @@ class RedisHelper:
         self.redis_client.zadd(active_key, {conversation_id: ts})
         name_key = f'{user_id}:{conversation_id}:name'
         if not self.redis_client.exists(name_key):
-             default_name = f"Conversation {conversation_id}"
+             default_name = user_msg[:100]
              self.redis_client.set(name_key, default_name)
 
     def get_conversation(self, user_id, conversation_id, chat_type):
