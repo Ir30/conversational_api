@@ -102,36 +102,43 @@ class Chat:
         return res    
     
     async def get_response_by_type(self, qitem):
+        res = {}
         question = helper.input_sanitize(qitem.question)
         qtype = getattr(qitem, "question_type", None) or "text"
+        # Check for empty input
+        if not question or not str(question).strip():
+            return {
+                "question": question,
+                "answer": prompts.input_mismatch_response,
+                "type": qtype,
+                "status_code": 400
+            }        
+
         # Use QueryEngine to retrieve context documents
         query_engine = QueryEngine(self.model.embedding_function)
-        context_docs = await query_engine.retrieve_documents(question)
         if qtype == "multiple_choice" and hasattr(qitem, "choices") and qitem.choices:
             prompt = MULTIPLE_CHOICE_PROMPT.format(
                 question=question,
                 choices=", ".join(qitem.choices)
             )
-            answer = await Chains().question_answer(
-                retriver_docs=context_docs, question=prompt, verbose=False
-            )
+            res = await query_engine.query(prompt, verbose=False)
+            res = self.process_response(question, res)
             return {
                 'question': question,
                 'choices': qitem.choices,
-                'answer': answer,
+                'answer': res.get('answer'),
                 'type': 'multiple_choice',
-                'status_code': 200
+                'status_code': res.get('status_code')
             }
         else:
             prompt = TEXT_PROMPT.format(question=question)
-            answer = await Chains().question_answer(
-                retriver_docs=context_docs, question=prompt, verbose=False
-            )
+            res = await query_engine.query(prompt, verbose=False)
+            res = self.process_response(question, res)
             return {
                 'question': question,
-                'answer': answer,
+                'answer': res.get('answer'),
                 'type': 'text',
-                'status_code': 200
+                'status_code': res.get('status_code')
             }
 
     async def process_docs(self, questions: list):
