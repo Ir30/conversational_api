@@ -12,6 +12,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 import os
 import json
+import asyncio
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -24,12 +25,13 @@ async def extraction_endpoint(file: UploadFile = File(...)):
     try:
         if not helper.allowed_file(file.filename):
             return ResponseHandler.create_invalid_response("Unsupported file type")
-        
-        # Get documents based on processing mode
         with NamedTemporaryFile(delete=False, suffix=extension) as tmp:
             temp_file_path = tmp.name
             shutil.copyfileobj(file.file, tmp)
         docs = helper.load_document(temp_file_path)
+        if not docs:
+            logger.error("Loaded document is empty.")
+            return ResponseHandler.create_invalid_response("File extraction failed: empty or corrupted document.")
         result = await Chains().extract_questions(docs)
         response = json.loads(result)
 
