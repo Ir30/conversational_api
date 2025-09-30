@@ -98,8 +98,10 @@ class Chat:
         answer = res['answer']
         # Remove followup tags
         answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
-        res['answer'] = answer
-        return res    
+        # Remove introductory phrases like "Based on the documents,"
+        answer = re.sub(r'^(Based on the (provided )?documents[:,]?)[\s\S]*?\n+', '', answer, flags=re.I)
+        res['answer'] = answer.strip()
+        return res
     
     async def get_response_by_type(self, qitem):
         res = {}
