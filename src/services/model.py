@@ -112,7 +112,7 @@ class Chat:
             return {
                 "question": question,
                 "answer": prompts.input_mismatch_response,
-                "type": qtype,
+                "question_type": qtype,
                 "status_code": 400
             }        
 
@@ -129,7 +129,7 @@ class Chat:
                 'question': question,
                 'choices': qitem.choices,
                 'answer': res.get('answer'),
-                'type': 'multiple_choice',
+                'question_type': 'multiple_choice',
                 'status_code': res.get('status_code')
             }
         else:
@@ -139,7 +139,7 @@ class Chat:
             return {
                 'question': question,
                 'answer': res.get('answer'),
-                'type': 'text',
+                'question_type': 'text',
                 'status_code': res.get('status_code')
             }
 
