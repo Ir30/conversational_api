@@ -98,8 +98,10 @@ class Chat:
         answer = res['answer']
         # Remove followup tags
         answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
-        res['answer'] = answer
-        return res    
+        # Remove introductory phrases like "Based on the documents,"
+        answer = re.sub(r'^(Based on the (provided )?documents[:,]?)[\s\S]*?\n+', '', answer, flags=re.I)
+        res['answer'] = answer.strip()
+        return res
     
     async def get_response_by_type(self, qitem):
         res = {}
@@ -110,7 +112,7 @@ class Chat:
             return {
                 "question": question,
                 "answer": prompts.input_mismatch_response,
-                "type": qtype,
+                "question_type": qtype,
                 "status_code": 400
             }        
 
@@ -127,7 +129,7 @@ class Chat:
                 'question': question,
                 'choices': qitem.choices,
                 'answer': res.get('answer'),
-                'type': 'multiple_choice',
+                'question_type': 'multiple_choice',
                 'status_code': res.get('status_code')
             }
         else:
@@ -137,7 +139,7 @@ class Chat:
             return {
                 'question': question,
                 'answer': res.get('answer'),
-                'type': 'text',
+                'question_type': 'text',
                 'status_code': res.get('status_code')
             }
 
