@@ -35,7 +35,7 @@ async def extraction_endpoint(file: UploadFile = File(...)):
         result = await Chains().extract_questions(docs)
         response = json.loads(result)
 
-        return ResponseHandler.create_valid_response_with_body({"Extracted Questions": response})
+        return ResponseHandler.create_valid_response_with_body({"questions": response})
     except Exception as e:
         logger.error(f"Error occurred: {e}")
         return ResponseHandler.create_internal_server_error_response(e)
