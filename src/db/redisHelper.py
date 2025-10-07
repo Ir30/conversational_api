@@ -76,8 +76,8 @@ class RedisHelper:
             })
         return conversations
 
-    def rate_msg(self, user_id, conversation_id, msg_index, rating=0, comment=""):
-        redis_key = f"{user_id}:{conversation_id}"
+    def rate_msg(self, user_id, conversation_id,chat_type, msg_index, rating=0, comment=""):
+        redis_key = f"{user_id}:{chat_type}:{conversation_id}"
         msg_str = self.redis_client.lindex(redis_key, msg_index)
         if msg_str is None:
             raise ValueError(f"Message at index {msg_index} not found in conversation {redis_key}.")

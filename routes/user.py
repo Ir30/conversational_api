@@ -53,12 +53,13 @@ async def rate_message(request: RateMessageRequest):
     try:
         user_id = request.user_id
         conversation_id = request.conversation_id
+        chat_type = request.chat_type
         msg_index = request.msg_index
         rating = request.rating
         comment = request.comment
 
         redis_helper = RedisHelper()
-        redis_helper.rate_msg(user_id, conversation_id, msg_index, rating, comment)
+        redis_helper.rate_msg(user_id, conversation_id,chat_type,msg_index, rating, comment)
 
         return ResponseHandler.create_valid_response_with_body({"message": "Rating updated successfully"})
     except Exception as e:
