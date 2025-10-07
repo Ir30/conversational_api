@@ -13,6 +13,7 @@ class GetConversationModel(ConversationModel):
 class RateMessageRequest(BaseModel):
     user_id: str
     conversation_id: str
+    chat_type: str
     msg_index: int
     rating: int = 0
     comment: str = ''
