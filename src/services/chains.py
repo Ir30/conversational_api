@@ -51,21 +51,27 @@ class Chains:
     def format_docs(self, docs):
         return "\n\n".join(doc.page_content for doc in docs)    
     
-    def question_answer(self,retriver_docs,question, verbose=True):
+    def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
         salt = secrets.token_hex(8)
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
+            rag_chain_from_docs = (
+                    {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt), 'chat_history': RunnableLambda(lambda _: memory)}
+                    | prompt
+                    | self.sonnet_model
+                    | StrOutputParser()
+            )
+            return rag_chain_from_docs.ainvoke(question)
         else:
-            prompt = self.prompts.QUESTION_ANSWER_PROMPT2
-            
-        rag_chain_from_docs = (
-                {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)}
-                | prompt
-                | self.sonnet_model
-                | StrOutputParser()
-        )
-        return rag_chain_from_docs.ainvoke(question)
+            prompt = self.prompts.QUESTION_ANSWER_PROMPT2   
+            rag_chain_from_docs = (
+                    {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)}
+                    | prompt
+                    | self.sonnet_model
+                    | StrOutputParser()
+            )
+            return rag_chain_from_docs.ainvoke(question)
     
     async def extract_questions(self, input_text):
         salt = secrets.token_hex(8)

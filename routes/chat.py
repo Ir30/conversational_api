@@ -26,6 +26,7 @@ async def chat_endpoint(request: ChatModel):
         res  = await chat.converse(question, verbose=True)
         body = {
             "conversationId": conversation_id,
+            "question": question,
             "answer": res.get('answer'),
         }
         
