@@ -17,13 +17,17 @@ Here are some documents that may help answer the user's question:
 {context}
 </documents>
 
+<chat_history>
+{chat_history}
+</chat_history>
+
 Please provide a response following the instructions below: 
 <salt-{salt}>
 <instructions>
-- Answer the user's question either using the provided documents above.
+- Answer the user's question using the provided documents above and the chat history if available.
 - Provide keep your answer concise and to the point.
 - If any document does not help answer the question, you can ignore them and focus on the ones that do.
-- Keep the user's question in consideration while providing the response.
+- Keep the question and chat history in consideration while providing the response from provided context to maintain contextual awareness.
 - Do NOT include anything in your response that you are not confident about.
 - If you need more details about the question, you can ask a follow-up question inside <followup></followup> XML tags for clarification.
 - Only the followup question should be inside <followup></followup> for clarification.

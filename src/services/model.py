@@ -12,6 +12,7 @@ from src.db.redisHelper import RedisHelper
 from src.utils import prompts
 import logging
 import re
+import json
 from src.utils.process_docs_prompts import MULTIPLE_CHOICE_PROMPT, TEXT_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ class QueryEngine():
         print(f"Retrieval completed in {end-start} seconds.")
         return docs
 
-    async def query(self, query, verbose=True):
+    async def query(self, query, memory, verbose=True):
 
         # Check for empty input
         if not query or not str(query).strip():
@@ -56,12 +57,15 @@ class QueryEngine():
             }
             logger.warning("Received empty or unexpected input for query.")
             return result_
-        
+        # Add current question to memory
+        memory += "\nHuman: {}\n".format(query)
         retriver_response = await self.retrieve_documents(query)
         st = time.time()
         result_ = {"context": retriver_response, "question": query}
-        answer = await Chains().question_answer(retriver_docs=retriver_response, question=query, verbose=verbose)
+        answer = await Chains().question_answer(retriver_docs=retriver_response, question=query, memory=memory, verbose=verbose)
         result_["answer"] = answer
+        if "answer" in result_:
+            memory += "\nAssistant: {}\n".format(result_["answer"])
         et = time.time()
         logger.info("RAG chain completed in {} seconds.".format(et - st))
         result_["status_code"] = 200
@@ -73,9 +77,9 @@ class RetrievalAugmentedRunner:
         self.embedding_function = BedrockEmbeddings(client=bedrock_client,
                                                model_id="amazon.titan-embed-text-v2:0")
 
-    async def __call__(self, query, verbose=True):
+    async def __call__(self, query, memory, verbose=True):
         query_engine = QueryEngine(self.embedding_function)
-        return await query_engine.query(query, verbose)
+        return await query_engine.query(query, memory, verbose)
 
 class Chat:
     def __init__(self, user_id, conversation_id,chat_type):
@@ -87,15 +91,43 @@ class Chat:
         self.error_count = 0
         self.redis = RedisHelper()
 
+    def load_memory(self):
+        flag = False
+        st = time.time()
+        disable = self.redis.get_disabled_conversation(self.user_id, self.conversation_id, self.chat_type)
+        if not disable:
+            conv = self.redis.get_conversation_recent(self.user_id, self.conversation_id, self.chat_type)
+            for idx, msg in enumerate(conv):
+                if isinstance(msg, str):
+                    msg = json.loads(msg)
+                self.memory += f"Human: {msg['userMsg']}\nAssistant: {msg['botMsg']}\n"
+            flag = True
+            et = time.time() - st
+            logger.info(f'Memory load completed in {et} seconds.')
+        return flag
+ 
+    def save_memory(self, question, answer):
+        st = time.time()
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer, self.chat_type)
+        if not self.valid:
+            self.redis.disable_conversation(self.user_id, self.conversation_id, self.chat_type)
+        et = time.time() - st
+        logger.info(f'Memory save completed in {et} seconds.')
+
     async def converse(self, question, verbose=True):
+        self.valid = self.load_memory()
+        if not self.valid:
+            return {'context': [], 'question': question, 'answer': "No More Service Allowed", 'status_code': 500}
         res = {}
-        res = await self.model(query=question, verbose=verbose)
+        res = await self.model(query=question, memory=self.memory, verbose=verbose)
         res = self.process_response(question, res)
-        self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer'),self.chat_type) 
+        self.save_memory(question, res.get('answer'))
+        # self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer'),self.chat_type) 
         return res
     
     def process_response(self, question, res):
         answer = res['answer']
+        print(type(answer))
         # Remove followup tags
         answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
         # Remove introductory phrases like "Based on the documents,"
@@ -105,6 +137,7 @@ class Chat:
     
     async def get_response_by_type(self, qitem):
         res = {}
+        memory = ""
         question = helper.input_sanitize(qitem.question)
         qtype = getattr(qitem, "question_type", None) or "text"
         # Check for empty input
@@ -123,7 +156,7 @@ class Chat:
                 question=question,
                 choices=", ".join(qitem.choices)
             )
-            res = await query_engine.query(prompt, verbose=False)
+            res = await query_engine.query(prompt, memory, verbose=False)
             res = self.process_response(question, res)
             return {
                 'question': question,
@@ -134,7 +167,7 @@ class Chat:
             }
         else:
             prompt = TEXT_PROMPT.format(question=question)
-            res = await query_engine.query(prompt, verbose=False)
+            res = await query_engine.query(prompt, memory, verbose=False)
             res = self.process_response(question, res)
             return {
                 'question': question,

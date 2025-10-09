@@ -109,6 +109,14 @@ class RedisHelper:
     def get_conversation_recent(self, user_id, conversation_id, chat_type, n=3):
         messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}', -n, -1)
         return [json.loads(msg) for msg in messages]
+    
+    def get_disabled_conversation(self, user_id, conversation_id, chat_type):
+        # Get disabled conversation chat history object
+        return self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}:disabled', 0, -1)
+    
+    def disable_conversation(self, user_id, conversation_id, chat_type):
+        # Disable conversation chat history object
+        return self.redis_client.rename(f'{user_id}:{chat_type}:{conversation_id}', f'{user_id}:{chat_type}:{conversation_id}:disabled')
 
     def _flush(self):
         return self.redis_client.flushdb()
