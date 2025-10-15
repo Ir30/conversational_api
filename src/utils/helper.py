@@ -52,5 +52,4 @@ def load_document(file_path: str) -> str:
             print(f"Warning: load_document called with unsupported extension: {file_extension}")
     except Exception as e:
         print(f"Error loading {file_path}: {str(e)}")
-    extracted_text = "\n\n".join([doc.page_content for doc in docs])
-    return extracted_text
+    return docs
