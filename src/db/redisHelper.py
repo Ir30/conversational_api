@@ -106,7 +106,7 @@ class RedisHelper:
         messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}:deleted', 0, -1)
         return [json.loads(msg) for msg in messages]
 
-    def get_conversation_recent(self, user_id, conversation_id, chat_type, n=3):
+    def get_conversation_recent(self, user_id, conversation_id, chat_type, n=5):
         messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}', -n, -1)
         return [json.loads(msg) for msg in messages]
     

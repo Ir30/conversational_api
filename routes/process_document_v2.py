@@ -1,0 +1,91 @@
+import os
+import uuid
+import json
+import logging
+import traceback
+from fastapi import APIRouter, BackgroundTasks
+from pydantic import BaseModel
+from src.utils.response_handler import ResponseHandler
+from src.auth.aws import AWSClass
+from src.services.chains import Chains
+from src.utils.helper import load_document
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+class ProcessDocumentRequest(BaseModel):
+    s3_path: str
+
+@router.post('/process_document_v2')
+async def process_document(request: ProcessDocumentRequest, background_tasks: BackgroundTasks):
+    try:
+        s3_path = request.s3_path
+        extension = os.path.splitext(s3_path)[1].lower()
+        temp_file_path = f"temp_{uuid.uuid4()}{extension}"
+        aws = AWSClass()
+        session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
+        s3 = session.client("s3", region_name=aws.region, verify=False)
+        bucket, key = s3_path.split('/', 1)
+        s3.download_file(bucket, key, temp_file_path)
+        output_s3_path = s3_path.replace('/input/', '/output/')
+        if output_s3_path.lower().endswith('.docx'):
+            output_s3_path = output_s3_path[:-5] + '.json'
+        elif output_s3_path.lower().endswith('.pdf'):
+            output_s3_path = output_s3_path[:-4] + '.json'
+        # Create a placeholder file in S3
+        placeholder_json = json.dumps({"status": "processing"})
+        local_json_path = temp_file_path.rsplit('.', 1)[0] + '.json'
+        with open(local_json_path, "w") as f:
+            f.write(placeholder_json)
+        s3.upload_file(local_json_path, bucket, output_s3_path)
+        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path)
+        return ResponseHandler.create_valid_response_with_body({"output_s3_path": output_s3_path})
+    except Exception as e:
+        logger.error(f"Error in process_document endpoint: {e}")
+        traceback.print_exc()
+        return ResponseHandler.create_internal_server_error_response(str(e))
+
+def process_llm_and_upload(temp_file_path, bucket, output_s3_path):
+    try:
+        docs = load_document(temp_file_path)
+        if not docs:
+            logger.error("Loaded document is empty.")
+            return
+        extracted_text = "\n\n".join([doc.page_content for doc in docs])
+        import asyncio
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        questions_result = loop.run_until_complete(Chains().extract_questions(extracted_text))
+        questions = json.loads(questions_result)
+        chains = Chains()
+        answers = []
+        memory = []
+        for q in questions:
+            question_text = q["question"] if isinstance(q, dict) and "question" in q else str(q)
+            question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
+            choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
+            try:
+                answer = loop.run_until_complete(chains.question_answer(docs, question_text, memory))
+                if question_type == "multiple_choice" and choices:
+                    selected = None
+                    for choice in choices:
+                        if choice.strip().lower() in answer.strip().lower():
+                            selected = choice
+                            break
+                    answer = selected if selected else choices[0]
+            except Exception as e:
+                answer = f"Error generating answer: {str(e)}"
+            answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
+            if choices:
+                answer_obj["choices"] = choices
+            answers.append(answer_obj)
+        answers_json = json.dumps(answers, indent=2)
+        aws = AWSClass()
+        session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
+        s3_resource = session.resource('s3', region_name=aws.region, verify=False)
+        output_s3_path = output_s3_path.replace(bucket + '/',"")
+        s3object = s3_resource.Object(bucket, output_s3_path)
+        s3object.put(Body=bytes(answers_json.encode('UTF-8')))
+        logger.info(f"Background LLM processing complete. Uploaded answers to S3: {output_s3_path}")
+    except Exception as e:
+        logger.error(f"Error in background LLM processing: {e}")
