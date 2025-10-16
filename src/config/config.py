@@ -7,7 +7,8 @@ import re
 
 env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:PORT', 'OPENSEARCH:HOST',
                     'INDEX_NAME', 'SERVICE', 'BEDROCK_URL_ENDPOINT', 'RETRIEVED_DOCUMENT_SIZE',
-                    'BEDROCK_SONNET_MODEL_ID', 'BEDROCK_HAIKU_MODEL_ID','BEDROCK_SONNET_3_7_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH']
+                    'BEDROCK_SONNET_MODEL_ID', 'BEDROCK_HAIKU_MODEL_ID','BEDROCK_SONNET_3_7_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
+                    'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -47,3 +48,11 @@ vault_url = env_variable['VAULT_URL']
 redis_host = env_variable['REDIS:HOST']
 redis_port = env_variable['REDIS:PORT']
 redis_vault_path = env_variable['REDIS_VAULT_PATH']
+sf_user = env_variable['SF_USER']
+sf_password = env_variable['SF_PASSWORD']
+sf_role = env_variable['SF_ROLE']
+sf_wh = env_variable['SF_WH']
+sf_authenticator = env_variable['SF_AUTHENTICATOR']
+sf_account = env_variable['SF_ACCOUNT']
+sf_database = env_variable['SF_DATABASE']
+sf_vault_path = env_variable['SF_VAULT_PATH']

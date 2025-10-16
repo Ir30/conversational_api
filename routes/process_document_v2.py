@@ -9,17 +9,20 @@ from src.utils.response_handler import ResponseHandler
 from src.auth.aws import AWSClass
 from src.services.chains import Chains
 from src.utils.helper import load_document
+from src.db.sfHelper import sf_status_start, sf_status_complete, sf_update_history
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 class ProcessDocumentRequest(BaseModel):
     s3_path: str
+    submission_id: int
 
 @router.post('/process_document_v2')
 async def process_document(request: ProcessDocumentRequest, background_tasks: BackgroundTasks):
     try:
         s3_path = request.s3_path
+        submission_id = request.submission_id
         extension = os.path.splitext(s3_path)[1].lower()
         temp_file_path = f"temp_{uuid.uuid4()}{extension}"
         aws = AWSClass()
@@ -42,15 +45,17 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
         with open(local_json_path, "w") as f:
             f.write(placeholder_json)
         s3.upload_file(local_json_path, bucket, output_s3_path)
-        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path)
+        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, submission_id)
         return ResponseHandler.create_valid_response_with_body({"output_s3_path": output_s3_path})
     except Exception as e:
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
 
-def process_llm_and_upload(temp_file_path, bucket, output_s3_path):
+def process_llm_and_upload(temp_file_path, bucket, output_s3_path, submission_id):
     try:
+        sf_status_start(submission_id)
+        sf_update_history(submission_id)
         docs = load_document(temp_file_path)
         if not docs:
             logger.error("Loaded document is empty.")
@@ -90,6 +95,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path):
         output_s3_path = output_s3_path.replace(bucket + '/',"")
         s3object = s3_resource.Object(bucket, output_s3_path)
         s3object.put(Body=bytes(answers_json.encode('UTF-8')))
+        sf_status_complete(submission_id)
+        sf_update_history(submission_id)
         logger.info(f"Background LLM processing complete. Uploaded answers to S3: {output_s3_path}")
     except Exception as e:
         logger.error(f"Error in background LLM processing: {e}")
