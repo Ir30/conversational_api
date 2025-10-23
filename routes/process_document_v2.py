@@ -3,11 +3,13 @@ import uuid
 import json
 import logging
 import traceback
+import re
 from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 from src.utils.response_handler import ResponseHandler
 from src.auth.aws import AWSClass
 from src.services.chains import Chains
+from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
 from src.db.sfHelper import sf_status_start, sf_status_complete, sf_update_history
 
@@ -45,14 +47,14 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
         with open(local_json_path, "w") as f:
             f.write(placeholder_json)
         s3.upload_file(local_json_path, bucket, output_s3_path)
-        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, submission_id)
+        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, key, submission_id)
         return ResponseHandler.create_valid_response_with_body({"output_s3_path": output_s3_path})
     except Exception as e:
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
 
-def process_llm_and_upload(temp_file_path, bucket, output_s3_path, submission_id):
+def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id):
     try:
         sf_status_start(submission_id)
         sf_update_history(submission_id)
@@ -64,30 +66,73 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, submission_id
         import asyncio
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        questions_result = loop.run_until_complete(Chains().extract_questions(extracted_text))
+        # questions_result = loop.run_until_complete(Chains().extract_questions(extracted_text))
+        questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
         questions = json.loads(questions_result)
         chains = Chains()
         answers = []
-        memory = []
+        # initialize Redis (optional) and load last 3 memory entries for this entity
+        try:
+            redis = RedisHelper()
+        except Exception:
+            redis = None
+        memory_history = []
+        if redis:
+            try:
+                memory_history = redis.get_memory_recent(entity_key, n=3) or []
+            except Exception:
+                memory_history = []
+
+        def sanitize(text: str) -> str:
+            if not isinstance(text, str):
+                return text
+            # Replace variants of <followup>...</followup> with inner text (handles 'follow up' and 'follow-up')
+            try:
+                text = re.sub(r"<\s*follow[-_\s]?up\s*>(.*?)<\s*/\s*follow[-_\s]?up\s*>", r"\1", text, flags=re.DOTALL | re.IGNORECASE)
+            except Exception:
+                pass
+            # Remove any remaining HTML/XML tags
+            text = re.sub(r"<[^>]+>", "", text)
+            # Normalize whitespace and strip
+            return "\n".join([ln.strip() for ln in text.splitlines() if ln.strip()]).strip()
+ 
         for q in questions:
             question_text = q["question"] if isinstance(q, dict) and "question" in q else str(q)
             question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
             choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
             try:
-                answer = loop.run_until_complete(chains.question_answer(docs, question_text, memory))
+            # Build chat_history string from last up to 3 Q&A pairs
+                chat_history = ""
+                if memory_history:
+                    last_three = memory_history[-3:]
+                    chat_history = "\n".join([f"Q: {item['question']}\nA: {item['answer']}" for item in last_three])
+                # logger.info(f"Passing chat_history to Chains.question_answer for entity {entity_key}: {chat_history}")
+
+                answer = loop.run_until_complete(chains.question_answer(docs, question_text, chat_history))
                 if question_type == "multiple_choice" and choices:
                     selected = None
                     for choice in choices:
                         if choice.strip().lower() in answer.strip().lower():
                             selected = choice
                             break
-                    answer = selected if selected else choices[0]
+                # sanitize final answer
+                try:
+                    answer = sanitize(answer)
+                except Exception:
+                    pass
             except Exception as e:
                 answer = f"Error generating answer: {str(e)}"
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
             if choices:
                 answer_obj["choices"] = choices
             answers.append(answer_obj)
+            # Persist this Q/A to Redis so future runs can use it, and append locally for this run
+            try:
+                if redis:
+                    redis.add_memory_entry(entity_key, question_text, answer, max_len=50)
+                memory_history.append({"question": question_text, "answer": answer})
+            except Exception:
+                pass
         answers_json = json.dumps(answers, indent=2)
         aws = AWSClass()
         session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session

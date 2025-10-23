@@ -14,6 +14,8 @@ class AWSClass:
         # self.session = boto3.session.Session(region_name=self.region, profile_name='isonp')
         #self.session = boto3.session.Session(region_name=self.region)
         self.config = Config(
+            connect_timeout=300,
+            read_timeout=300,
             retries=dict(
                 max_attempts=10
             )
