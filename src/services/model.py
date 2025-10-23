@@ -127,12 +127,19 @@ class Chat:
     
     def process_response(self, question, res):
         answer = res['answer']
-        print(type(answer))
-        # Remove followup tags
-        answer = re.sub(r'<followup>(.*?)</followup>', r'\1', answer, flags=re.S)
+         # Robustly strip followup-like tags (handles <follow up>, <follow-up>, case-insensitive)
+        try:
+            answer = re.sub(r"<\s*follow[-_\s]?up\s*>(.*?)<\s*/\s*follow[-_\s]?up\s*>", r"\1", answer, flags=re.S | re.IGNORECASE)
+        except Exception:
+            pass
+        # Remove any remaining XML/HTML tags
+        try:
+            answer = re.sub(r"<[^>]+>", "", answer)
+        except Exception:
+            pass
         # Remove introductory phrases like "Based on the documents,"
         answer = re.sub(r'^(Based on the (provided )?documents[:,]?)[\s\S]*?\n+', '', answer, flags=re.I)
-        res['answer'] = answer.strip()
+        res['answer'] = "\n".join([ln.strip() for ln in answer.splitlines() if ln.strip()]).strip()
         return res
     
     async def get_response_by_type(self, qitem):
