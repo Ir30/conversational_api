@@ -11,8 +11,7 @@ from src.auth.aws import AWSClass
 from src.services.chains import Chains
 from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
-from src.db.sfHelper import sf_status_start, sf_status_complete, sf_update_history
-
+from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -47,30 +46,96 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
         with open(local_json_path, "w") as f:
             f.write(placeholder_json)
         s3.upload_file(local_json_path, bucket, output_s3_path)
-        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, key, submission_id)
+        # pass the original object key so we can scope short-term memory in Redis per-document
+        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, key,submission_id)
         return ResponseHandler.create_valid_response_with_body({"output_s3_path": output_s3_path})
     except Exception as e:
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
 
-def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id):
+def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None):
+    extraction_complete = False
+    questions = None
+    
     try:
-        sf_status_start(submission_id)
+        # Skip extraction if retrying from generation phase
+        if not retry_from_generation:
+            sf_ext_start(submission_id)
+            sf_update_history(submission_id)
+            docs = load_document(temp_file_path)
+            if not docs:
+                logger.error("Loaded document is empty.")
+                sf_ext_failed(submission_id)
+                return
+            extracted_text = "\n\n".join([doc.page_content for doc in docs])
+            sf_ext_complete(submission_id)
+            sf_update_history(submission_id)
+            extraction_complete = True
+            
+            # Extract questions
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            
+            try:
+                questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
+                questions = json.loads(questions_result)
+                
+                # Save extracted questions to a temporary file for potential retry
+                questions_backup_path = temp_file_path.rsplit('.', 1)[0] + '_questions.json'
+                with open(questions_backup_path, 'w') as f:
+                    json.dump(questions, f)
+                logger.info(f"Questions extracted and saved to backup: {questions_backup_path}")
+                
+            except Exception as e:
+                logger.error(f"Error during question extraction: {e}")
+                sf_gen_failed(submission_id)
+                # Since extraction was complete but question generation failed, retry from generation
+                if extraction_complete:
+                    logger.info("Retrying from question extraction phase...")
+                    return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True)
+                raise
+        else:
+            # Retry scenario - use provided questions or load from backup
+            if extracted_questions:
+                questions = extracted_questions
+                logger.info("Using provided extracted questions for retry")
+            else:
+                # Try to load questions from backup file
+                questions_backup_path = temp_file_path.rsplit('.', 1)[0] + '_questions.json'
+                try:
+                    with open(questions_backup_path, 'r') as f:
+                        questions = json.load(f)
+                    logger.info(f"Loaded questions from backup: {questions_backup_path}")
+                except FileNotFoundError:
+                    logger.error("No backup questions found and none provided. Cannot retry.")
+                    sf_gen_failed(submission_id)
+                    return
+                except Exception as e:
+                    logger.error(f"Error loading backup questions: {e}")
+                    sf_gen_failed(submission_id)
+                    return
+            
+            # Load documents for question answering
+            docs = load_document(temp_file_path)
+            if not docs:
+                logger.error("Loaded document is empty during retry.")
+                sf_gen_failed(submission_id)
+                return
+            
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            extraction_complete = True
+
+        # Generation phase starts here
+        sf_gen_start(submission_id)
         sf_update_history(submission_id)
-        docs = load_document(temp_file_path)
-        if not docs:
-            logger.error("Loaded document is empty.")
-            return
-        extracted_text = "\n\n".join([doc.page_content for doc in docs])
-        import asyncio
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        # questions_result = loop.run_until_complete(Chains().extract_questions(extracted_text))
-        questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
-        questions = json.loads(questions_result)
+        
         chains = Chains()
         answers = []
+        
         # initialize Redis (optional) and load last 3 memory entries for this entity
         try:
             redis = RedisHelper()
@@ -101,31 +166,33 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
             choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
             try:
-            # Build chat_history string from last up to 3 Q&A pairs
+                # Build chat_history string from last up to 3 Q&A pairs
                 chat_history = ""
                 if memory_history:
                     last_three = memory_history[-3:]
                     chat_history = "\n".join([f"Q: {item['question']}\nA: {item['answer']}" for item in last_three])
-                # logger.info(f"Passing chat_history to Chains.question_answer for entity {entity_key}: {chat_history}")
 
                 answer = loop.run_until_complete(chains.question_answer(docs, question_text, chat_history))
                 if question_type == "multiple_choice" and choices:
-                    selected = None
-                    for choice in choices:
-                        if choice.strip().lower() in answer.strip().lower():
-                            selected = choice
-                            break
-                # sanitize final answer
+                    answer = answer.strip()
+                    selected = next((choice for choice in choices if choice.strip().lower() == answer.lower()), None)
+                    if not selected:
+                        selected = next((choice for choice in choices if choice.strip().lower() in answer.lower()), choices[0])
+                    answer = selected
                 try:
                     answer = sanitize(answer)
                 except Exception:
                     pass
             except Exception as e:
                 answer = f"Error generating answer: {str(e)}"
+                logger.error(f"Error generating answer for question '{question_text}': {e}")
+                # Don't fail the entire process for one question, continue with others
+                
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
             if choices:
                 answer_obj["choices"] = choices
             answers.append(answer_obj)
+            
             # Persist this Q/A to Redis so future runs can use it, and append locally for this run
             try:
                 if redis:
@@ -133,6 +200,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 memory_history.append({"question": question_text, "answer": answer})
             except Exception:
                 pass
+
+        # Upload results
         answers_json = json.dumps(answers, indent=2)
         aws = AWSClass()
         session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
@@ -140,8 +209,34 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
         output_s3_path = output_s3_path.replace(bucket + '/',"")
         s3object = s3_resource.Object(bucket, output_s3_path)
         s3object.put(Body=bytes(answers_json.encode('UTF-8')))
-        sf_status_complete(submission_id)
+        
+        sf_gen_complete(submission_id)
         sf_update_history(submission_id)
         logger.info(f"Background LLM processing complete. Uploaded answers to S3: {output_s3_path}")
+        
+        # Clean up backup files on success
+        try:
+            questions_backup_path = temp_file_path.rsplit('.', 1)[0] + '_questions.json'
+            if os.path.exists(questions_backup_path):
+                os.remove(questions_backup_path)
+        except Exception:
+            pass
+            
     except Exception as e:
         logger.error(f"Error in background LLM processing: {e}")
+        
+        # Implement retry logic based on where the failure occurred
+        if extraction_complete and not retry_from_generation:
+            logger.info("Extraction was successful, retrying from generation phase...")
+            try:
+                # Attempt retry from generation phase
+                return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True, extracted_questions=questions)
+            except Exception as retry_e:
+                logger.error(f"Retry also failed: {retry_e}")
+                sf_gen_failed(submission_id)
+        else:
+            # Extraction failed or this is already a retry
+            if not extraction_complete:
+                sf_ext_failed(submission_id)
+            else:
+                sf_gen_failed(submission_id)
