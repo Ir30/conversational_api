@@ -58,7 +58,7 @@ class Snowflake:
             schema='TECH_OPS'
         )
 
-def sf_status_start(submission_id): #status id-102
+def sf_ext_start(submission_id): #status id-205
     try:
         conn = Snowflake().conn
         cursor = conn.cursor()
@@ -67,14 +67,15 @@ def sf_status_start(submission_id): #status id-102
             SET STATUS_ID = (
                 SELECT STATUS_ID  
                 FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
-                WHERE STATUS_NAME = 'AI_Ext_Gen_Start'
+                WHERE STATUS_NAME = 'AI_Ext_Start'
                 LIMIT 1
             )
             WHERE submission_id = {submission_id};
         """)
+        conn.commit()
         result = cursor.fetchall()
         print(result)
-        print('updated START status')
+        print('updated Ext START status')
         return result
     except snowflake.connector.Error as sf_error:
         print(f"Snowflake connection/query error in sf_status_start for submission_id {submission_id}: {sf_error}")
@@ -89,7 +90,39 @@ def sf_status_start(submission_id): #status id-102
         except:
             pass
 
-def sf_status_complete(submission_id): #status id-101
+def sf_gen_start(submission_id): ##status id-208
+    try:
+        conn = Snowflake().conn
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            UPDATE {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSIONS
+            SET STATUS_ID = (
+                SELECT STATUS_ID  
+                FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
+                WHERE STATUS_NAME = 'AI_Gen_Start'
+                LIMIT 1
+            )
+            WHERE submission_id = {submission_id};
+        """)
+        conn.commit()
+        result = cursor.fetchall()
+        print(result)
+        print('updated Gen START status')
+        return result
+    except snowflake.connector.Error as sf_error:
+        print(f"Snowflake connection/query error in sf_status_start for submission_id {submission_id}: {sf_error}")
+        return None
+    except Exception as e:
+        print(f"Unexpected error in sf_status_start for submission_id {submission_id}: {e}")
+        return None
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except:
+            pass
+
+def sf_ext_complete(submission_id): #status id-206
     try:
         conn = Snowflake().conn
         cursor = conn.cursor()
@@ -98,14 +131,111 @@ def sf_status_complete(submission_id): #status id-101
             SET STATUS_ID = (
                 SELECT STATUS_ID
                 FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
-                WHERE STATUS_NAME = 'AI_Ext_Gen_Complete'
+                WHERE STATUS_NAME = 'AI_Ext_Complete'
                 LIMIT 1
             )
             WHERE submission_id = {submission_id};
         """)
+        conn.commit()
         result = cursor.fetchall()
         print(result)
-        print('updated COMPLETE status')
+        print('updated Ext COMPLETE status')
+        return result
+    except snowflake.connector.Error as sf_error:
+        print(f"Snowflake connection/query error in sf_status_complete for submission_id {submission_id}: {sf_error}")
+        return None
+    except Exception as e:
+        print(f"Unexpected error in sf_status_complete for submission_id {submission_id}: {e}")
+        return None
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except:
+            pass
+
+def sf_gen_complete(submission_id): #status id-209
+    try:
+        conn = Snowflake().conn
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            UPDATE {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSIONS
+            SET STATUS_ID = (
+                SELECT STATUS_ID
+                FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
+                WHERE STATUS_NAME = 'AI_Gen_Complete'
+                LIMIT 1
+            )
+            WHERE submission_id = {submission_id};
+        """)
+        conn.commit()
+        result = cursor.fetchall()
+        print(result)
+        print('updated Gen COMPLETE status')
+        return result
+    except snowflake.connector.Error as sf_error:
+        print(f"Snowflake connection/query error in sf_status_complete for submission_id {submission_id}: {sf_error}")
+        return None
+    except Exception as e:
+        print(f"Unexpected error in sf_status_complete for submission_id {submission_id}: {e}")
+        return None
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except:
+            pass
+
+def sf_ext_failed(submission_id): #status id-207
+    try:
+        conn = Snowflake().conn
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            UPDATE {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSIONS
+            SET STATUS_ID = (
+                SELECT STATUS_ID
+                FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
+                WHERE STATUS_NAME = 'AI_Ext_Failed'
+                LIMIT 1
+            )
+            WHERE submission_id = {submission_id};
+        """)
+        conn.commit()
+        result = cursor.fetchall()
+        print(result)
+        print('updated Ext FAILED status')
+        return result
+    except snowflake.connector.Error as sf_error:
+        print(f"Snowflake connection/query error in sf_status_complete for submission_id {submission_id}: {sf_error}")
+        return None
+    except Exception as e:
+        print(f"Unexpected error in sf_status_complete for submission_id {submission_id}: {e}")
+        return None
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except:
+            pass
+
+def sf_gen_failed(submission_id): #status id-210
+    try:
+        conn = Snowflake().conn
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            UPDATE {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSIONS
+            SET STATUS_ID = (
+                SELECT STATUS_ID
+                FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_STATUS
+                WHERE STATUS_NAME = 'AI_Gen_Failed'
+                LIMIT 1
+            )
+            WHERE submission_id = {submission_id};
+        """)
+        conn.commit()
+        result = cursor.fetchall()
+        print(result)
+        print('updated Gen FAILED status')
         return result
     except snowflake.connector.Error as sf_error:
         print(f"Snowflake connection/query error in sf_status_complete for submission_id {submission_id}: {sf_error}")
@@ -124,9 +254,6 @@ def sf_update_history(submission_id):
     try:
         conn = Snowflake().conn
         cursor = conn.cursor()
-        # cursor.execute(f"""
-        #     TRUNCATE TABLE {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSION_STATUS_HISTORY;
-        # """)
         cursor.execute(f"""
             INSERT INTO {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSION_STATUS_HISTORY (SUBMISSION_ID, STATUS_ID, UPDATED_BY, UPDATED_DT)
             SELECT SUBMISSION_ID, STATUS_ID, SUBMITTED_BY, CURRENT_TIMESTAMP()

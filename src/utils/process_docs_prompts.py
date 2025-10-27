@@ -2,7 +2,8 @@
 
 MULTIPLE_CHOICE_PROMPT = """
 You are an expert assistant. Read the question and the provided choices. 
-Select the single best answer from the choices and return ONLY the answer text, exactly as it appears in the choices.
+Return ONLY the exact text of the best matching choice. Do not add any explanation, reasoning, or additional text.
+Your response should be exactly one of the provided choices, nothing more and nothing less.
 
 Question: {question}
 Choices: {choices}

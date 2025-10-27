@@ -127,7 +127,8 @@ class Chat:
     
     def process_response(self, question, res):
         answer = res['answer']
-         # Robustly strip followup-like tags (handles <follow up>, <follow-up>, case-insensitive)
+        print(type(answer))
+        # Robustly strip followup-like tags (handles <follow up>, <follow-up>, case-insensitive)
         try:
             answer = re.sub(r"<\s*follow[-_\s]?up\s*>(.*?)<\s*/\s*follow[-_\s]?up\s*>", r"\1", answer, flags=re.S | re.IGNORECASE)
         except Exception:
@@ -164,11 +165,15 @@ class Chat:
                 choices=", ".join(qitem.choices)
             )
             res = await query_engine.query(prompt, memory, verbose=False)
-            res = self.process_response(question, res)
+            answer = res.get('answer', '').strip()
+            matched_choice = next((choice for choice in qitem.choices if choice.strip().lower() == answer.lower()), None)
+            if not matched_choice:
+                matched_choice = next((choice for choice in qitem.choices if choice.strip().lower() in answer.lower()), qitem.choices[0])
+            
             return {
                 'question': question,
                 'choices': qitem.choices,
-                'answer': res.get('answer'),
+                'answer': matched_choice,
                 'question_type': 'multiple_choice',
                 'status_code': res.get('status_code')
             }
