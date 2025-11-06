@@ -76,8 +76,8 @@ class RedisHelper:
             })
         return conversations
 
-    def rate_msg(self, user_id, conversation_id, msg_index, rating=0, comment=""):
-        redis_key = f"{user_id}:{conversation_id}"
+    def rate_msg(self, user_id, conversation_id,chat_type, msg_index, rating=0, comment=""):
+        redis_key = f"{user_id}:{chat_type}:{conversation_id}"
         msg_str = self.redis_client.lindex(redis_key, msg_index)
         if msg_str is None:
             raise ValueError(f"Message at index {msg_index} not found in conversation {redis_key}.")
@@ -106,12 +106,58 @@ class RedisHelper:
         messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}:deleted', 0, -1)
         return [json.loads(msg) for msg in messages]
 
-    def get_conversation_recent(self, user_id, conversation_id, chat_type, n=3):
+    def get_conversation_recent(self, user_id, conversation_id, chat_type, n=5):
         messages = self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}', -n, -1)
         return [json.loads(msg) for msg in messages]
+    
+    def get_disabled_conversation(self, user_id, conversation_id, chat_type):
+        # Get disabled conversation chat history object
+        return self.redis_client.lrange(f'{user_id}:{chat_type}:{conversation_id}:disabled', 0, -1)
+    
+    def disable_conversation(self, user_id, conversation_id, chat_type):
+        # Disable conversation chat history object
+        return self.redis_client.rename(f'{user_id}:{chat_type}:{conversation_id}', f'{user_id}:{chat_type}:{conversation_id}:disabled')
 
     def _flush(self):
         return self.redis_client.flushdb()
+    
+    def add_memory_entry(self, entity_id, question, answer, max_len=50, ts=None):
+        """Append a Q/A entry for `entity_id` and trim the list to `max_len`.
+        entity_id: identifier for the document or conversation (string). Example: "bucket/key/path"
+        question: question text
+        answer: answer text
+        max_len: maximum number of entries to keep
+        """
+        ts = ts if ts else time.time()
+        data = {
+            'question': question,
+            'answer': answer,
+            'time': time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(ts))
+        }
+        mem_key = f'{entity_id}:memory'
+        # push to the right (oldest at left, newest at right)
+        self.redis_client.rpush(mem_key, json.dumps(data))
+        # trim to keep only the last max_len items
+        try:
+            # keep last `max_len` elements
+            self.redis_client.ltrim(mem_key, -int(max_len), -1)
+        except Exception:
+            # If trimming fails, ignore — it's not fatal
+            pass
+    def get_memory_recent(self, entity_id, n=3):
+        """Return the most recent `n` memory entries for `entity_id` as list of dicts.
+        If there are fewer than `n` entries the full list is returned.
+        """
+        mem_key = f'{entity_id}:memory'
+        messages = self.redis_client.lrange(mem_key, -int(n), -1)
+        try:
+            return [json.loads(msg) for msg in messages]
+        except Exception:
+        # If any message cannot be parsed, return raw strings as a fallback
+            return messages
+    def clear_memory(self, entity_id):
+        mem_key = f'{entity_id}:memory'
+        return self.redis_client.delete(mem_key)
 
 if __name__ == "__main__":
     redis = RedisHelper()

@@ -25,7 +25,8 @@ async def chat_endpoint(request: ChatModel):
         logger.info(f"User Prompt: {question}")
         res  = await chat.converse(question, verbose=True)
         body = {
-            "conversationId": conversation_id,
+            "conversation_id": conversation_id,
+            "question": question,
             "answer": res.get('answer'),
         }
         
