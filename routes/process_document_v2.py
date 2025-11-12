@@ -69,9 +69,9 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 sf_ext_failed(submission_id)
                 return
             extracted_text = "\n\n".join([doc.page_content for doc in docs])
-            sf_ext_complete(submission_id)
-            sf_update_history(submission_id)
-            extraction_complete = True
+            # sf_ext_complete(submission_id)
+            # sf_update_history(submission_id)
+            # extraction_complete = True
             
             # Extract questions
             import asyncio
@@ -81,6 +81,9 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             try:
                 questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
                 questions = json.loads(questions_result)
+                sf_ext_complete(submission_id)
+                sf_update_history(submission_id)
+                extraction_complete = True
                 
                 # Save extracted questions to a temporary file for potential retry
                 questions_backup_path = temp_file_path.rsplit('.', 1)[0] + '_questions.json'
@@ -90,11 +93,11 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 
             except Exception as e:
                 logger.error(f"Error during question extraction: {e}")
-                sf_gen_failed(submission_id)
+                sf_ext_failed(submission_id)
                 # Since extraction was complete but question generation failed, retry from generation
-                if extraction_complete:
-                    logger.info("Retrying from question extraction phase...")
-                    return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True)
+                # if extraction_complete:
+                #     logger.info("Retrying from question extraction phase...")
+                #     return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True)
                 raise
         else:
             # Retry scenario - use provided questions or load from backup
