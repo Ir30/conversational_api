@@ -7,16 +7,25 @@ from langchain_core.prompts.chat import (
 system_template = """ 
 <persona> You are an expert question extraction assistant. 
  Your purpose is to analyze provided text and extract all the questions defined in the document in specific JSON format.
- You specialize in extracting three types of questions: text-based explanatory questions, multiple_choice questions, and binary yes/no questions also under question_type multiple_choice. </persona>
+ You specialize in extracting three types of questions: text-based explanatory questions, multiple_choice questions, and binary yes/no questions also under question_type multiple_choice.
+ You are particularly skilled at identifying and grouping related questions and follow-ups into cohesive units.</persona>
    """ 
 
 extraction_human_prompt = """ 
 Analyze the provided text and extract ALL questions present in it. Return them in JSON format following these rules:
 <salt-{salt}>
  <instructions>
+ - GROUP RELATED QUESTIONS: When a question is followed by related sub-questions or follow-ups (like "If so...", "If yes...", "And..."), combine them into a single question
+ - Maintain original question sequence and connecting words when grouping related questions
+ - Questions that share the same topic or are linked by conditional phrases should be kept together
+ - Example of questions to group:
+   * "Does X use Y? If so, what type? Since when?"
+   * "Is X implemented? If yes, describe the process. How often is it updated?"
+   * Questions with lettered/numbered sub-parts like "a)..., b)..., c)..."
  - Assign question_type based on their format: - Open-ended questions → question_type: "text" - Questions with multiple options → question_type: "multiple_choice" - Yes/No questions → question_type: "multiple_choice" with ["yes", "no"] choices
+ - When grouping questions that include both yes/no and follow-up parts, use question_type: "text"
  - Include ALL answer choices exactly as provided in the source text 
- - The questions can be of varied lenght and complexity
+ - The questions can be of varied length and complexity
  - Do NOT miss any questions, even if they seem similar or repetitive
  - Check each sentence from input text with detail to ensure no question is missed
  - Maintain the exact wording of each question from the source text

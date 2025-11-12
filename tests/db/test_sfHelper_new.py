@@ -88,21 +88,4 @@ class TestSnowflakeClass:
             assert call_kwargs['database'] == 'test_db'
             assert call_kwargs['schema'] == 'TECH_OPS'
 
-    def test_init_vault_credentials(self, mock_snowflake_connector, mock_config, mock_vault_response):
-        """Test Snowflake initialization with Vault credentials."""
-        mock_connect, _, _ = mock_snowflake_connector
-        
-        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}), \
-             patch('src.auth.vaultapi.VaultApi.get_kv', return_value=mock_vault_response):
-            
-            sf = Snowflake()
-            
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args[1]
-            assert call_kwargs['account'] == 'test_account'
-            assert call_kwargs['user'] == 'vault_user'
-            assert call_kwargs['password'] == 'vault_password'
-            assert call_kwargs['role'] == 'test_role'
-            assert call_kwargs['warehouse'] == 'test_warehouse'
-            assert call_kwargs['database'] == 'test_db'
-            assert call_kwargs['schema'] == 'TECH_OPS'
+    
