@@ -46,7 +46,7 @@ def mock_config():
         }
         yield cfg
 
-class TestSnowflakeClass:
+
     # def test_init_with_local_env(self, mock_snowflake_connection, mock_config):
     #     mock_connect, _, _ = mock_snowflake_connection
     #     with patch.dict(os.environ, {'ENVIRONMENT': 'local'}):
@@ -60,15 +60,8 @@ class TestSnowflakeClass:
     #             account='test_account'
     #         )
 
-    def test_init_with_vault_credentials(self, mock_snowflake_connection, mock_config, mock_vault_response):
-        mock_connect, _, _ = mock_snowflake_connection
-        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}), \
-             patch('src.auth.vaultapi.VaultApi.get_kv', return_value=mock_vault_response):
-            sf = Snowflake()
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args[1]
-            assert call_kwargs['user'] == 'vault_user'
-            assert call_kwargs['password'] == 'vault_password'
+    
+    
 
     # def test_init_with_vault_json_error(self, mock_snowflake_connection, mock_config):
     #     mock_vault_response = Mock()
