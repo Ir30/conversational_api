@@ -32,7 +32,6 @@ def setup_logging(log_dir="logs", log_level=logging.INFO):
         backupCount=30
     )
     console_handler = logging.StreamHandler()
-    
     # Configure logging
     logging.basicConfig(
         level=log_level,
