@@ -30,13 +30,19 @@ def mock_vault_response():
 
 @pytest.fixture(autouse=True)
 def mock_vault_api(mock_vault_response):
-    """Patch VaultApi where redisHelper imports it to prevent real HTTP calls."""
-    with patch('src.auth.vaultapi.VaultApi') as mock, \
-         patch('src.db.redisHelper.VaultApi', new=mock):  # patch both import locations
+    with patch('src.db.redisHelper.VaultApi') as mock_class:
         mock_instance = Mock()
-        mock_instance.get_kv.return_value = mock_vault_response
-        mock.return_value = mock_instance
-        yield mock
+        mock_instance.get_kv.return_value.json.return_value = {
+            'data': {
+                'data': {
+                    'credential': {
+                        'auth': 'test_auth'
+                    }
+                }
+            }
+        }
+        mock_class.return_value = mock_instance
+        yield mock_class
 
 @pytest.fixture
 def mock_config():
