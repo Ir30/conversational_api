@@ -4,7 +4,7 @@ from src.config import config
 from src.utils import helper
 from src.db.osHelper import OpenSearchHelper, OSRetriver
 from functools import partial
-from langchain.retrievers import EnsembleRetriever
+from src.utils.ensemble_retriever import EnsembleRetriever
 import time
 from src.services.chains import Chains
 import asyncio
