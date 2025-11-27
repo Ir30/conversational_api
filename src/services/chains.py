@@ -1,4 +1,4 @@
-from src.utils import prompts, extraction_prompt, Ext_prompt2
+from src.utils import prompts, extraction_prompt, Ext_prompt2, short_ext_prompt
 from src.config import config
 from langchain_aws import ChatBedrock
 from src.auth.aws import AWSClass
@@ -7,12 +7,16 @@ from langchain_core.runnables import RunnablePassthrough,RunnableLambda
 import asyncio
 import secrets
 import os
+import json
+import pandas as pd
+import tempfile
 
 class Chains:
     def __init__(self):
         self.prompts = prompts
         self.extraction_prompt = extraction_prompt
         self.extraction_prompt_byte = Ext_prompt2
+        self.extraction_prompt_short = short_ext_prompt
         self.config = config
 
         self.haiku_model_id = config.bedrock_haiku_model_id
@@ -92,7 +96,7 @@ class Chains:
         
         result = await extraction_chain.ainvoke(input_text)
         return result
-    
+        
     async def extract_questions_from_document(self, document_file_path):
         try:
             # Check if file exists
@@ -105,12 +109,18 @@ class Chains:
                 document_format = self.SUPPORTED_FORMATS[file_extension]
             else:
                 raise ValueError(f"Unsupported file format: {file_extension}")
+            
+            # Special handling for Excel files - return early
+            if file_extension in ['.xlsx', '.xls']:
+                return await self._process_excel(document_file_path)
 
+            # Process non-Excel files (PDF, DOCX, etc.)
             salt = secrets.token_hex(8)
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
-            formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+            # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+            formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
 
             # Construct the document message
             inferenceConfig = {
@@ -154,6 +164,116 @@ class Chains:
         except Exception as e:
             raise Exception(f"Error extracting questions from document: {str(e)}")
 
+    async def _process_excel(self, excel_path):
+        """Process Excel files by splitting into sheets and extracting questions from each"""
+        
+        # Load the Excel file
+        excel_file = pd.ExcelFile(excel_path)
+        
+        # List to store all extracted questions from all sheets
+        all_questions = []
+        
+        # Track temporary files for cleanup
+        temp_files = []
+        
+        # Create a temporary directory to store individual sheet files
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # Loop through each sheet and process separately
+            for sheet_name in excel_file.sheet_names:
+                try:
+                    # Load the sheet into a DataFrame
+                    df = pd.read_excel(excel_file, sheet_name=sheet_name)
+                
+                    # Define temporary file name for each sheet
+                    temp_file_path = os.path.join(temp_dir, f"{sheet_name}.xlsx")
+                    temp_files.append(temp_file_path)
+                    
+                    # Save the DataFrame to a temporary Excel file
+                    df.to_excel(temp_file_path, index=False)
+                    
+                    # Read the sheet file as bytes
+                    with open(temp_file_path, "rb") as sheet_file:
+                        sheet_bytes = sheet_file.read()
+                    
+                    # Extract questions from this sheet using the same logic as other documents
+                    salt = secrets.token_hex(8)
+                    # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+                    formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
+                    
+                    # Construct the document message
+                    inferenceConfig = {
+                        "maxTokens": 6000,
+                        "temperature": 0.0,
+                        "topP": 1.0
+                    }
+                    
+                    messages = [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "document": {
+                                        "name": f"sheet_{sheet_name}",
+                                        "format": "xlsx",
+                                        "source": {
+                                            "bytes": sheet_bytes
+                                        }
+                                    }
+                                },
+                                {
+                                    "text": formatted_prompt
+                                }
+                            ]
+                        }
+                    ]
+                    
+                    response = await self._async_bedrock_converse(inferenceConfig, messages)
+                    
+                    # Extract and parse the response
+                    if 'output' in response and 'message' in response['output']:
+                        content = response['output']['message']['content']
+                        if content and len(content) > 0:
+                            sheet_result = content[0]['text']
+                        
+                            
+                            # Parse the JSON response
+                            try:
+                                parsed_result = json.loads(sheet_result)
+                                
+                                # Handle different response formats
+                                if isinstance(parsed_result, dict) and 'questions' in parsed_result:
+                                    questions = parsed_result['questions']
+                                    # Add individual questions to all_questions list
+                                    for q in questions:
+                                        if isinstance(q, dict):
+                                            # q['source_sheet'] = sheet_name
+                                            all_questions.append(q)
+                                elif isinstance(parsed_result, list):
+                                    # If it's directly a list of questions
+                                    for q in parsed_result:
+                                        if isinstance(q, dict):
+                                            # q['source_sheet'] = sheet_name
+                                            all_questions.append(q)
+                                        
+                            except json.JSONDecodeError as e:
+                                print(f"Warning: Failed to parse JSON from sheet '{sheet_name}': {e}")
+                                continue
+                    
+                except Exception as e:
+                    print(f"Warning: Error processing sheet '{sheet_name}': {str(e)}")
+                    continue
+            
+            # Clean up temporary files
+            for temp_file in temp_files:
+                try:
+                    if os.path.exists(temp_file):
+                        os.remove(temp_file)
+                except Exception as e:
+                    print(f"Warning: Failed to delete temporary file {temp_file}: {e}")
+        
+        # Return combined results in the same format as other document types
+        return json.dumps({"questions": all_questions}, indent=2)
+
     async def _async_bedrock_converse(self, inferenceConfig, messages):
         loop = asyncio.get_event_loop()
         # Run the synchronous bedrock call in a thread pool
@@ -166,4 +286,3 @@ class Chains:
             )
         )
         return response
-

@@ -81,6 +81,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             try:
                 questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
                 questions = json.loads(questions_result)
+                # print(questions)
                 sf_ext_complete(submission_id)
                 sf_update_history(submission_id)
                 extraction_complete = True
@@ -164,7 +165,10 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             # Normalize whitespace and strip
             return "\n".join([ln.strip() for ln in text.splitlines() if ln.strip()]).strip()
  
-        for q in questions:
+        # Extract the actual questions list from the questions dictionary
+        questions_list = questions.get('questions', []) if isinstance(questions, dict) else questions
+        
+        for q in questions_list:
             question_text = q["question"] if isinstance(q, dict) and "question" in q else str(q)
             question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
             choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
