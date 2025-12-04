@@ -61,6 +61,14 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
     try:
         # Skip extraction if retrying from generation phase
         if not retry_from_generation:
+            # Clear any previous cache for this entity before processing
+            try:
+                redis = RedisHelper()
+                redis.clear_all_entity_data(entity_key)
+                logger.info(f"Cleared previous cache for entity: {entity_key}")
+            except Exception as e:
+                logger.warning(f"Could not clear previous cache for entity {entity_key}: {e}")
+            
             sf_ext_start(submission_id)
             sf_update_history(submission_id)
             docs = load_document(temp_file_path)

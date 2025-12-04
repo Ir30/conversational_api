@@ -1,9 +1,12 @@
 import json
 import time
 import redis
+import logging
 from src.auth.aws import AWSClass
 from src.auth.vaultapi import VaultApi
 import src.config.config as config
+
+logger = logging.getLogger(__name__)
 
 class RedisHelper:
     def __init__(self, aws_class=AWSClass()):
@@ -158,6 +161,19 @@ class RedisHelper:
     def clear_memory(self, entity_id):
         mem_key = f'{entity_id}:memory'
         return self.redis_client.delete(mem_key)
+    
+    def clear_all_entity_data(self, entity_id):
+        """Clear all data associated with an entity (document/conversation).
+        This includes memory entries to prevent stale data from influencing future responses.
+        """
+        mem_key = f'{entity_id}:memory'
+        try:
+            self.redis_client.delete(mem_key)
+            logger.info(f"Cleared all data for entity: {entity_id}")
+            return True
+        except Exception as e:
+            logger.error(f"Error clearing entity data for {entity_id}: {e}")
+            return False
 
 if __name__ == "__main__":
     redis = RedisHelper()

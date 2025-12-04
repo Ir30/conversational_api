@@ -5,7 +5,6 @@ from src.auth.aws import AWSClass
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough,RunnableLambda
 import asyncio
-import secrets
 import os
 import json
 import pandas as pd
@@ -64,7 +63,8 @@ class Chains:
     
     def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
-        salt = secrets.token_hex(8)
+        # Use fixed salt for deterministic responses
+        salt = "deterministic_mode"
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
             rag_chain_from_docs = (
@@ -85,7 +85,8 @@ class Chains:
             return rag_chain_from_docs.ainvoke(question)
     
     async def extract_questions(self, input_text):
-        salt = secrets.token_hex(8)
+        # Use fixed salt for deterministic responses
+        salt = "deterministic_mode"
         extraction_prompt = self.extraction_prompt.QUESTION_EXTRACTION_PROMPT
         extraction_chain = (
             {'input_text': RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)} 
@@ -115,7 +116,7 @@ class Chains:
                 return await self._process_excel(document_file_path)
 
             # Process non-Excel files (PDF, DOCX, etc.)
-            salt = secrets.token_hex(8)
+            salt = "deterministic_mode"
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
@@ -196,7 +197,7 @@ class Chains:
                         sheet_bytes = sheet_file.read()
                     
                     # Extract questions from this sheet using the same logic as other documents
-                    salt = secrets.token_hex(8)
+                    salt = "deterministic_mode"
                     # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
                     formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
                     
