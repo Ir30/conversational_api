@@ -26,6 +26,7 @@ Rules:
  - Do NOT infer or assume any questions or options that are not explicitly stated in the text
  - Extract all questions explicitly stated in the provided text
  - Do NOT ask for clarification or confirmation
+ - DO NOT ask a question in your response and NO comments on the questions
  - Do NOT provide explanatory text or notes about the extraction process
  - Do NOT mention document length or suggest continuing the extraction
  - Do NOT include phrases like "Note:", "Based on the documents", "Would you like me to continue?", or "The full JSON would be much longer"

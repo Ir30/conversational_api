@@ -10,6 +10,8 @@ Analyze the provided text and extract ALL questions present in it. Return them i
    * "Does X use Y? If so, what type? Since when?"
    * "Is X implemented? If yes, describe the process. How often is it updated?"
    * Questions with lettered/numbered sub-parts like "a)..., b)..., c)..."
+- Add a question_label field to each question with a unique number label (e.g., 1, 2, 3, etc.) in order of appearance.
+- If the question includes subquestions have them as a seperate question with the question_label as an alpha label (e.g., 1a, 1b, 1c, etc.) in order of appearance.
  - Assign question_type based on their format: - Open-ended questions → question_type: "text" - Questions with multiple options → question_type: "multiple_choice" - Yes/No questions → question_type: "multiple_choice" with ["yes", "no"] choices
  - When grouping questions that include both yes/no and follow-up parts, use question_type: "text"
  - Include ALL answer choices exactly as provided in the source text 
@@ -50,159 +52,114 @@ Analyze the provided text and extract ALL questions present in it. Return them i
  </salt-{salt}> 
  
 <examples_for_question_types>
-1. **Text Type Questions**: Open-ended questions requiring explanatory responses
-   Example:
-   {{
-     "question": "What plans does Verisk Analytics, Inc have in place to lessen business disruptions and security breaches",
-     "question_type": "text"
-   }}
 
-2. **Multiple Choice Questions**: Questions with 3-4 options including correct and incorrect answers
-   Example:
-   {{
-     "question": "Which of the following is a cloud provider mentioned in the document?",
-     "question_type": "multiple_choice",
-     "choices": [
-       "AWS",
-       "Banana", 
-       "Table",
-       "Microsoft Azure"
-     ]
-   }}
+1. Text question:
+{{
+  "question": "What plans does Verisk Analytics, Inc have in place to lessen business disruptions and security breaches",
+  "question_type": "text"
+  "question_label": "1"
+}}
 
-3. **Binary Questions**: Yes/No questions that can be answered definitively from the text
-   Example:
-   {{
-     "question": "Does the organization provide a software as a service (SaaS) solution?",
-     "question_type": "multiple_choice",
-     "choices": [
-       "yes",
-       "no"
-     ]
-   }}
+2. Multiple choice:
+{{
+  "question": "Which of the following is a cloud provider mentioned in the document?",
+  "question_type": "multiple_choice",
+  "question_label": "2",
+  "choices": ["AWS","Banana","Table","Microsoft Azure"]
+}}
 
-4. **Binary Questions with Follow-up**: Yes/No questions that request elaboration like "If so, please elaborate", "Please explain", "Provide details"should be treated as text type
-   Example:
-   {{
-     "question": "Does Verisk Analytics, Inc have alternative locations for running business in case of emergencies or disruptions? If so, please elaborate.",
-     "question_type": "text"
-   }}
+3. Binary:
+{{
+  "question": "Does the organization provide a software as a service (SaaS) solution?",
+  "question_type": "multiple_choice",
+  "question_label": "3",
+  "choices": ["yes","no"]
+}}
 
-5 **Composite Questions (Keep Together):**:  - Preserve the original formatting and structure of composite questions, Examples of composite question patterns to keep together:
-</question_types_and_examples>
-    Example:
-   {{
-     "question": "Was the Business Continuity Plan last tested in the last 12 months?  Date Last Tested? Did this test include processes that support functions provided to QBE?",
-     "question_type": "text"
-   }}
- 
+4. Binary with follow-up -> treat as text:
+{{
+  "question": "Does Verisk Analytics, Inc have alternative locations for running business in case of emergencies or disruptions? If so, please elaborate.",
+  "question_type": "text"
+  "question_label": "4"
+}}
+
+5. Composite (keep together): questions with sub-items: Was the Business Continuity Plan last tested in the last 12 months? Date Last Tested? Did this test include processes that support functions provided to QBE?
+{{
+  "question": "Was the Business Continuity Plan last tested in the last 12 months?",
+  "question_type": "text",
+  "question_label": "5a"
+}}
+{{
+  "question": "Date Last Tested?",
+  "question_type": "multiple_choice",
+  "question_label": "5b",
+  "choices": ["yes","no"]
+}}
+{{
+  "question": "Did this test include processes that support functions provided to QBE?",
+  "question_type": "text",
+  "question_label": "5c"
+}}
+
+</examples_for_question_types>
+
 <few_shot_examples>
 
-**Example 1 - Don't Miss Any Questions:**
-Input text: "What is your company's primary revenue source? How many employees work at your organization? Does your company operate internationally?"
-
-Expected output:
+Example 1:
+Input: "What is your company's primary revenue source? How many employees work at your organization? Does your company operate internationally?"
+Output:
 [
-  {{
-    "question": "What is your company's primary revenue source?",
-    "question_type": "text"
-  }},
-  {{
-    "question": "How many employees work at your organization?",
-    "question_type": "text"
-  }},
-  {{
-    "question": "Does your company operate internationally?",
-    "question_type": "multiple_choice",
-    "choices": ["yes", "no"]
-  }}
+  {{"question": "What is your company's primary revenue source?","question_type":"text", "question_label":"1a"}},
+  {{"question": "How many employees work at your organization?","question_type":"text", "question_label":"1b"}},
+  {{"question": "Does your company operate internationally?","question_type":"multiple_choice","question_label":"1c","choices":["yes","no"]}}
 ]
 
-**Example 2 - Extract ALL Multiple Choice Options:**
-Input text: "Which of the following technologies does your company use for cloud infrastructure? a) Amazon Web Services b) Microsoft Azure c) Google Cloud Platform d) Oracle Cloud e) None of the above"
-
-Expected output:
+Example 2:
+Input: "Which of the following technologies does your company use? a) AWS b) Azure c) GCP d) Oracle Cloud e) None of the above"
+Output:
 [
-  {{
-    "question": "Which of the following technologies does your company use for cloud infrastructure?",
-    "question_type": "multiple_choice",
-    "choices": [
-      "Amazon Web Services",
-      "Microsoft Azure", 
-      "Google Cloud Platform",
-      "Oracle Cloud",
-      "None of the above"
-    ]
-  }}
+  {{"question":"Which of the following technologies does your company use?","question_type":"multiple_choice", "question_label":"2","choices":["AWS","Azure","GCP","Oracle Cloud","None of the above"]}}
 ]
 
-**Example 3 - Mixed Question Types in One Text:**
-Input text: "1. Describe your data backup strategy. 2. Which certification does your organization hold? a) ISO 27001 b) SOC 2 c) PCI DSS d) HIPAA 3. Do you conduct regular security audits? If yes, please provide frequency details."
-
-Expected output:
+Example 3:
+Input: "1. Describe your data backup strategy. 2. Which certification? a) ISO 27001 b) SOC 2 c) PCI DSS d) HIPAA 3. Do you conduct audits? If yes, provide frequency."
+Output:
 [
-  {{
-    "question": "Describe your data backup strategy.",
-    "question_type": "text"
-  }},
-  {{
-    "question": "Which certification does your organization hold?",
-    "question_type": "multiple_choice",
-    "choices": [
-      "ISO 27001",
-      "SOC 2",
-      "PCI DSS", 
-      "HIPAA"
-    ],
-  }},
-  {{
-    "question": "Do you conduct regular security audits? If yes, please provide frequency details.",
-    "question_type": "text"
-  }}
+  {{"question":"Describe your data backup strategy.","question_type":"text", "question_label":"3a"}},
+  {{"question":"Which certification?","question_type":"multiple_choice","question_label":"3b","choices":["ISO 27001","SOC 2","PCI DSS","HIPAA"]}},
+  {{"question":"Do you conduct audits? If yes, provide frequency.","question_type":"text", "question_label":"3c"}}
 ]
 
-**Example 4 - Composite Questions (Keep Together):**
-Input text: "1. Was the Business Continuity Plan last tested in the last 12 months? Date Last Tested? Did this test include processes that support functions provided to QBE?"
-
-Expected output:
+Example 4:
+Input: "Was the Business Continuity Plan last tested? Date? Did this test include processes supporting QBE?"
+Output:
 [
-  {{
-    "question": "Was the Business Continuity Plan last tested in the last 12 months? Date Last Tested? Did this test include processes that support functions provided to QBE?",
-    "question_type": "text"
-  }}
+  {{"question":""Was the Business Continuity Plan last tested?","question_type":"text", "question_label":"4a"}},
+  {{"question":"Date","question_type":"text", "question_label":"4b"}},
+  {{"question":" Did this test include processes supporting QBE?.","question_type":"text", "question_label":"4c"}}
 ]
 
-**Example 5 - Sub-numbered Questions (Keep Together):**
-Input text: "2a. Does your organization have a disaster recovery plan? 2b. When was it last updated? 2c. How often is it tested?"
-
-Expected output:
+Example 5:
+Input: "2a. Do you have a disaster recovery plan? 2b. When was it updated? 2c. How often is it tested?"
+Output:
 [
-  {{
-    "question": "Does your organization have a disaster recovery plan? When was it last updated? How often is it tested?",
-    "question_type": "text"
-  }}
+  {{"question":"Do you have a disaster recovery plan?","question_type":"multiple_choice", "question_label":"2a","choices":["yes","no"]}},
+  {{"question":"When was it updated?","question_type":"text", "question_label":"2b"}},
+  {{"question":" How often is it tested?","question_type":"text", "question_label":"2c"}}
 ]
-
-**Example 6 - Questions with multiple choices listed **
-Input text: "Are your policies reviewed, updated and approved on an annual basis?"
-
-Expected output:
+Example 6:
+Input: "Are your policies reviewed, updated and approved annually?"
+Output:
 [
-  {{
-    "question": "Are your policies reviewed, updated and approved on an annual basis?",
-    "question_type": "multiple_choice",
-    "choices": ["yes", "no", "other"]
-  }}
-]
-    "question_type": "text"
-  }}
+  {{"question":"Are your policies reviewed, updated and approved annually?","question_type":"multiple_choice", "question_label":"6","choices":["yes","no","other"]}}
 ]
 
 </few_shot_examples>
 
- <json_requirements>
- Required fields per question: - "question": exact question text from source - "question_type": "text" OR "multiple_choice" - "choices": array (only for multiple_choice and binary types) Format: Valid JSON array with proper syntax 
- </json_requirements>
+<json_requirements>
+Each item: "question", "question_type", "question_label" and optional "choices".
+Return ONLY the JSON array.
+</json_requirements>
 
  Extract all questions in JSON format: 
  """ 
