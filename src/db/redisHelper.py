@@ -5,6 +5,7 @@ from src.auth.aws import AWSClass
 from src.auth.vaultapi import VaultApi
 import src.config.config as config
 
+
 class RedisHelper:
     def __init__(self, aws_class=AWSClass()):
         response = VaultApi(aws_class).get_kv(config.env_variable.get('REDIS_VAULT_PATH'))

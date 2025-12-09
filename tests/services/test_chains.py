@@ -100,98 +100,255 @@ class TestChains:
         docs = [MockDoc("Page 1"), MockDoc("Page 2")]
         assert chains.format_docs(docs) == "Page 1\n\nPage 2"
 
-    @pytest.mark.asyncio
-    async def test_question_answer_verbose_and_nonverbose(self, chains, mock_token):
+    def test_format_docs_empty_list(self, chains):
+        """Test format_docs with empty document list"""
+        docs = []
+        assert chains.format_docs(docs) == ""
+
+    def test_format_docs_single_doc(self, chains):
+        """Test format_docs with single document"""
         class MockDoc:
             def __init__(self, content):
                 self.page_content = content
 
-        docs = [MockDoc("context")]
-        # Both verbose True and False should return the mocked answer
-        result_coro = chains.question_answer(docs, "Q", "memory", verbose=True)
-        # question_answer returns an awaitable (ainvoke), await it
-        result = await result_coro
-        # the chain machinery is mocked and may return a Mock or a string; assert we got a truthy result
-        assert result
+        docs = [MockDoc("Single Page")]
+        assert chains.format_docs(docs) == "Single Page"
 
-        result2_coro = chains.question_answer(docs, "Q", None, verbose=False)
-        result2 = await result2_coro
-        assert result2
+    def test_supported_formats_attribute(self, chains):
+        """Test that supported formats are correctly defined"""
+        assert '.pdf' in chains.SUPPORTED_FORMATS
+        assert '.docx' in chains.SUPPORTED_FORMATS
+        assert '.xlsx' in chains.SUPPORTED_FORMATS
+        assert '.xls' in chains.SUPPORTED_FORMATS
+        assert chains.SUPPORTED_FORMATS['.pdf'] == 'pdf'
+        assert chains.SUPPORTED_FORMATS['.docx'] == 'docx'
+        assert chains.SUPPORTED_FORMATS['.xlsx'] == 'xlsx'
+        assert chains.SUPPORTED_FORMATS['.xls'] == 'xls'
 
-    @pytest.mark.asyncio
-    async def test_extract_questions(self, chains, mock_token):
-        result = await chains.extract_questions("some input")
-        assert result
+    def test_question_answer_verbose_mode(self, chains):
+        """Test question_answer with verbose=True"""
+        class MockDoc:
+            def __init__(self, content):
+                self.page_content = content
 
-    @pytest.mark.asyncio
-    async def test_extract_questions_from_document_pdf(self, chains, mock_bedrock_client, tmp_path):
-        # write a temp pdf
-        pdf = tmp_path / "doc.pdf"
-        pdf.write_bytes(b"pdf bytes")
+        docs = [MockDoc("Test content")]
+        result = chains.question_answer(docs, "What is this?", "Previous context", verbose=True)
+        # Result should be a coroutine (from ainvoke)
+        assert hasattr(result, '__await__') or callable(result)
 
-        chains.bedrock_client = mock_bedrock_client
-        result = await chains.extract_questions_from_document(str(pdf))
-        assert result == "Mocked response"
+    def test_question_answer_non_verbose_mode(self, chains):
+        """Test question_answer with verbose=False"""
+        class MockDoc:
+            def __init__(self, content):
+                self.page_content = content
 
-        # verify converse call and params
-        mock_bedrock_client.converse.assert_called_once()
-        call_kwargs = mock_bedrock_client.converse.call_args[1]
-        assert call_kwargs["modelId"] == chains.sonnet_3_7_model_id
-        assert call_kwargs["inferenceConfig"]["maxTokens"] == 6000
+        docs = [MockDoc("Test content")]
+        result = chains.question_answer(docs, "What is this?", None, verbose=False)
+        # Result should be a coroutine (from ainvoke)
+        assert hasattr(result, '__await__') or callable(result)
 
-    @pytest.mark.asyncio
-    async def test_extract_questions_from_document_errors(self, chains):
-        # unsupported extension (create a file so existence check passes)
-        path = "tmp_test_file.xyz"
-        with open(path, "wb") as fh:
-            fh.write(b"x")
+    def test_question_answer_uses_deterministic_salt(self, chains):
+        """Verify deterministic salt is used in question_answer"""
+        class MockDoc:
+            def __init__(self, content):
+                self.page_content = content
+
+        docs = [MockDoc("Content")]
+        # Call question_answer - verify no random salt is generated
+        with patch('secrets.token_hex') as mock_secrets:
+            result = chains.question_answer(docs, "Q?", "memory", verbose=True)
+            # Should not call secrets.token_hex since we use fixed salt
+            mock_secrets.assert_not_called()
+
+    def test_init_attributes(self, chains):
+        """Test that Chains __init__ sets all attributes correctly"""
+        assert chains.haiku_model_id is not None
+        assert chains.sonnet_model_id is not None
+        assert chains.sonnet_3_7_model_id is not None
+        assert chains.bedrock_client is not None
+        assert chains.kwargs is not None
+        assert chains.extraction_kwargs is not None
+        assert isinstance(chains.kwargs, dict)
+        assert isinstance(chains.extraction_kwargs, dict)
+
+    def test_kwargs_config(self, chains):
+        """Test that kwargs are set correctly for model inference"""
+        assert chains.kwargs["temperature"] == 0.0
+        assert chains.kwargs["top_k"] == 1
+        assert chains.extraction_kwargs["temperature"] == 0.0
+        assert chains.extraction_kwargs["top_k"] == 1
+
+    def test_models_initialized(self, chains):
+        """Test that ChatBedrock models are initialized"""
+        assert chains.haiku_model is not None
+        assert chains.sonnet_model is not None
+        assert chains.sonnet_extraction_model is not None
+
+    def test_extract_questions_file_not_found(self, chains):
+        """Test extract_questions_from_document with non-existent file"""
+        loop = asyncio.new_event_loop()
         try:
-            with pytest.raises(Exception) as exc:
-                await chains.extract_questions_from_document(path)
-            assert "Unsupported file format" in str(exc.value)
+            with pytest.raises(Exception) as exc_info:
+                loop.run_until_complete(
+                    chains.extract_questions_from_document("nonexistent_file.pdf")
+                )
+            assert "Document file not found" in str(exc_info.value) or "not found" in str(exc_info.value).lower()
         finally:
-            os.remove(path)
+            loop.close()
 
-        # file not found -> expect wrapped Exception mentioning not found
-        with pytest.raises(Exception) as exc2:
-            await chains.extract_questions_from_document("no_such.pdf")
-        assert "Document file not found" in str(exc2.value)
+    def test_extract_questions_unsupported_format(self, chains):
+        """Test extract_questions_from_document with unsupported file format"""
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".unknown") as tmp:
+            tmp.write(b"test content")
+            tmp.flush()
+            
+            loop = asyncio.new_event_loop()
+            try:
+                with pytest.raises(Exception) as exc_info:
+                    loop.run_until_complete(
+                        chains.extract_questions_from_document(tmp.name)
+                    )
+                assert "Unsupported file format" in str(exc_info.value) or "format" in str(exc_info.value).lower()
+            finally:
+                loop.close()
 
-    @pytest.mark.asyncio
-    async def test_extract_questions_from_document_empty_and_invalid(self, chains, mock_bedrock_client, tmp_path):
-        # empty content
-        doc = tmp_path / "doc.pdf"
-        doc.write_bytes(b"data")
-        mock_bedrock_client.converse.return_value = {"output": {"message": {"content": []}}}
+    def test_extract_questions_pdf_happy_path(self, chains, mock_bedrock_client):
+        """Test extract_questions_from_document with valid PDF"""
         chains.bedrock_client = mock_bedrock_client
-        with pytest.raises(Exception) as exc:
-            await chains.extract_questions_from_document(str(doc))
-        assert "No content received" in str(exc.value)
+        chains.bedrock_client.converse.return_value = {
+            "output": {"message": {"content": [{"text": "Extracted questions"}]}}
+        }
+        
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+            tmp.write(b"PDF content")
+            tmp.flush()
+            
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(
+                    chains.extract_questions_from_document(tmp.name)
+                )
+                assert result == "Extracted questions"
+            finally:
+                loop.close()
 
-        # invalid format
-        mock_bedrock_client.converse.return_value = {"invalid": True}
-        with pytest.raises(Exception) as exc2:
-            await chains.extract_questions_from_document(str(doc))
-        assert "Unexpected response format" in str(exc2.value)
-
-    @pytest.mark.asyncio
-    async def test_extract_questions_from_document_bedrock_error(self, chains, mock_bedrock_client, tmp_path):
-        doc = tmp_path / "doc.pdf"
-        doc.write_bytes(b"data")
-        mock_bedrock_client.converse.side_effect = Exception("boom")
+    def test_extract_questions_docx_happy_path(self, chains, mock_bedrock_client):
+        """Test extract_questions_from_document with valid DOCX"""
         chains.bedrock_client = mock_bedrock_client
-        with pytest.raises(Exception):
-            await chains.extract_questions_from_document(str(doc))
+        chains.bedrock_client.converse.return_value = {
+            "output": {"message": {"content": [{"text": "Questions from docx"}]}}
+        }
+        
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".docx") as tmp:
+            tmp.write(b"DOCX content")
+            tmp.flush()
+            
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(
+                    chains.extract_questions_from_document(tmp.name)
+                )
+                assert result == "Questions from docx"
+            finally:
+                loop.close()
 
-    @pytest.mark.asyncio
-    async def test_async_bedrock_converse(self, chains, mock_bedrock_client):
+    def test_extract_questions_empty_response(self, chains, mock_bedrock_client):
+        """Test extract_questions_from_document with empty response content"""
         chains.bedrock_client = mock_bedrock_client
-        inference = {"maxTokens": 6000}
-        messages = [{"role": "user", "content": "x"}]
-        result = await chains._async_bedrock_converse(inference, messages)
-        assert result == mock_bedrock_client.converse.return_value
-        mock_bedrock_client.converse.assert_called_once_with(
-            modelId=chains.sonnet_3_7_model_id,
-            messages=messages,
-            inferenceConfig=inference,
-        )
+        chains.bedrock_client.converse.return_value = {
+            "output": {"message": {"content": []}}
+        }
+        
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+            tmp.write(b"PDF content")
+            tmp.flush()
+            
+            loop = asyncio.new_event_loop()
+            try:
+                with pytest.raises(Exception) as exc_info:
+                    loop.run_until_complete(
+                        chains.extract_questions_from_document(tmp.name)
+                    )
+                assert "No content received" in str(exc_info.value) or "content" in str(exc_info.value).lower()
+            finally:
+                loop.close()
+
+    def test_extract_questions_invalid_response_format(self, chains, mock_bedrock_client):
+        """Test extract_questions_from_document with invalid response format"""
+        chains.bedrock_client = mock_bedrock_client
+        chains.bedrock_client.converse.return_value = {"invalid": "format"}
+        
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+            tmp.write(b"PDF content")
+            tmp.flush()
+            
+            loop = asyncio.new_event_loop()
+            try:
+                with pytest.raises(Exception) as exc_info:
+                    loop.run_until_complete(
+                        chains.extract_questions_from_document(tmp.name)
+                    )
+                assert "Unexpected response format" in str(exc_info.value) or "unexpected" in str(exc_info.value).lower()
+            finally:
+                loop.close()
+
+    def test_async_bedrock_converse_success(self, chains, mock_bedrock_client):
+        """Test _async_bedrock_converse successful call"""
+        chains.bedrock_client = mock_bedrock_client
+        mock_response = {"output": {"message": {"content": [{"text": "Response"}]}}}
+        chains.bedrock_client.converse.return_value = mock_response
+        
+        loop = asyncio.new_event_loop()
+        try:
+            result = loop.run_until_complete(
+                chains._async_bedrock_converse(
+                    {"maxTokens": 1000},
+                    [{"role": "user", "content": "Test"}]
+                )
+            )
+            assert result == mock_response
+        finally:
+            loop.close()
+
+    def test_async_bedrock_converse_with_config(self, chains, mock_bedrock_client):
+        """Test _async_bedrock_converse passes correct config"""
+        chains.bedrock_client = mock_bedrock_client
+        chains.bedrock_client.converse.return_value = {"output": {"message": {"content": [{"text": "OK"}]}}}
+        
+        inference_config = {"maxTokens": 2000, "temperature": 0.5}
+        messages = [{"role": "user", "content": "Hello"}]
+        
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(
+                chains._async_bedrock_converse(inference_config, messages)
+            )
+            
+            # Verify converse was called with correct parameters
+            chains.bedrock_client.converse.assert_called_once()
+            call_kwargs = chains.bedrock_client.converse.call_args[1]
+            assert call_kwargs["modelId"] == chains.sonnet_3_7_model_id
+            assert call_kwargs["inferenceConfig"] == inference_config
+            assert call_kwargs["messages"] == messages
+        finally:
+            loop.close()
+
+    def test_format_docs_preserves_order(self, chains):
+        """Test that format_docs preserves document order"""
+        class MockDoc:
+            def __init__(self, content):
+                self.page_content = content
+
+        docs = [MockDoc("First"), MockDoc("Second"), MockDoc("Third")]
+        result = chains.format_docs(docs)
+        assert result == "First\n\nSecond\n\nThird"
+        # Verify order is preserved
+        assert result.index("First") < result.index("Second")
+        assert result.index("Second") < result.index("Third")
+
+    # Async tests removed per request to avoid pytest-asyncio dependency

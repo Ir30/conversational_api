@@ -61,6 +61,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
     try:
         # Skip extraction if retrying from generation phase
         if not retry_from_generation:
+            # Clear any previous cache for this entity before processing
+            
             sf_ext_start(submission_id)
             sf_update_history(submission_id)
             docs = load_document(temp_file_path)
@@ -171,6 +173,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
         for q in questions_list:
             question_text = q["question"] if isinstance(q, dict) and "question" in q else str(q)
             question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
+            question_label = q.get("question_label") if isinstance(q, dict) else None
             choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
             try:
                 # Build chat_history string from last up to 3 Q&A pairs
@@ -178,8 +181,13 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 if memory_history:
                     last_three = memory_history[-3:]
                     chat_history = "\n".join([f"Q: {item['question']}\nA: {item['answer']}" for item in last_three])
-
-                answer = loop.run_until_complete(chains.question_answer(docs, question_text, chat_history))
+                from src.services.model import QueryEngine
+                from langchain_aws import BedrockEmbeddings
+                bedrock_client = AWSClass().get_bedrock_client()
+                embedding_function = BedrockEmbeddings(client=bedrock_client, model_id="amazon.titan-embed-text-v2:0")
+                qr_eng_obj = QueryEngine(embedding_function)
+                retriver_response = loop.run_until_complete(qr_eng_obj.retrieve_documents(question_text))
+                answer = loop.run_until_complete(chains.question_answer(retriver_response, question_text, chat_history))
                 if question_type == "multiple_choice" and choices:
                     answer = answer.strip()
                     selected = next((choice for choice in choices if choice.strip().lower() == answer.lower()), None)
@@ -196,6 +204,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 # Don't fail the entire process for one question, continue with others
                 
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
+            if question_label is not None:
+                answer_obj["question_label"] = question_label
             if choices:
                 answer_obj["choices"] = choices
             answers.append(answer_obj)
@@ -210,6 +220,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
 
         # Upload results
         answers_json = json.dumps(answers, indent=2)
+        # print(answers_json)
         aws = AWSClass()
         session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
         s3_resource = session.resource('s3', region_name=aws.region, verify=False)
