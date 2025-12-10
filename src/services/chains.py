@@ -120,7 +120,6 @@ class Chains:
                 return await self._process_excel(document_file_path)
 
             # Process non-Excel files (PDF, DOCX, etc.)
-            # salt = "deterministic_mode"
             salt = secrets.token_hex(8)
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
@@ -202,7 +201,6 @@ class Chains:
                         sheet_bytes = sheet_file.read()
                     
                     # Extract questions from this sheet using the same logic as other documents
-                    # salt = "deterministic_mode"
                     salt = secrets.token_hex(8)
                     # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
                     formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
