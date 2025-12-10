@@ -65,8 +65,6 @@ class Chains:
     def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
         print(retriver)
-        # Use fixed salt for deterministic responses
-        # salt = "deterministic_mode"
         salt = secrets.token_hex(8)
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
@@ -88,8 +86,6 @@ class Chains:
             return rag_chain_from_docs.ainvoke(question)
     
     async def extract_questions(self, input_text):
-        # Use fixed salt for deterministic responses
-        # salt = "deterministic_mode"
         salt = secrets.token_hex(8)
         extraction_prompt = self.extraction_prompt.QUESTION_EXTRACTION_PROMPT
         extraction_chain = (
