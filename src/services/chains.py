@@ -125,8 +125,8 @@ class Chains:
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
-            formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
-            # formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
+            # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+            formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
 
             # Construct the document message
             inferenceConfig = {
@@ -204,8 +204,8 @@ class Chains:
                     # Extract questions from this sheet using the same logic as other documents
                     # salt = "deterministic_mode"
                     salt = secrets.token_hex(8)
-                    formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
-                    # formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
+                    # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+                    formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
                     
                     # Construct the document message
                     inferenceConfig = {
