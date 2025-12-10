@@ -95,10 +95,6 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             except Exception as e:
                 logger.error(f"Error during question extraction: {e}")
                 sf_ext_failed(submission_id)
-                # Since extraction was complete but question generation failed, retry from generation
-                # if extraction_complete:
-                #     logger.info("Retrying from question extraction phase...")
-                #     return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True)
                 raise
         else:
             # Retry scenario - use provided questions or load from backup
