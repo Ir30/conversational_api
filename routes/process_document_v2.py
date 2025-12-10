@@ -60,9 +60,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
     
     try:
         # Skip extraction if retrying from generation phase
-        if not retry_from_generation:
-            # Clear any previous cache for this entity before processing
-            
+        if not retry_from_generation:            
             sf_ext_start(submission_id)
             sf_update_history(submission_id)
             docs = load_document(temp_file_path)
