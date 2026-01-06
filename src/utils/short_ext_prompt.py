@@ -20,6 +20,11 @@ Rules:
 - Keep exact original wording.
 - Grouping questions that include both yes/no and follow-up parts, use question_type: "text"
 - Process the entire text.
+- Extract section_title that the group of questions belong:
+   - The section title may be present at the top of the text or before the questions.
+   - The section title may also be present within each question row as well.
+   - If no section title is found, use None as the section title.
+   - Identify the correct positioning of the section title for each question or group of questions.
 - Final output = ONLY a JSON array, no explanations.
 - No truncation.
 - Only extract explicitly stated questions.
@@ -143,7 +148,7 @@ Output:
 </few_shot_examples>
 
 <json_requirements>
-Each item: "question", "question_type", "question_label" and optional "choices".
+Each item: "question", "question_type", "question_label" and optional "choices", "section_title" if present.
 Return ONLY the JSON array.
 </json_requirements>
 
