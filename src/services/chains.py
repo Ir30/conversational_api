@@ -10,6 +10,7 @@ import json
 import pandas as pd
 import tempfile
 import secrets
+import re
 
 class Chains:
     def __init__(self):
@@ -125,7 +126,7 @@ class Chains:
 
             # Construct the document message
             inferenceConfig = {
-                "maxTokens": 6000,
+                "maxTokens": 12000,
                 "temperature": 0.0,
                 "topP": 1.0
             }
@@ -185,6 +186,11 @@ class Chains:
                     # Load the sheet into a DataFrame
                     df = pd.read_excel(excel_file, sheet_name=sheet_name)
                 
+                    # Sanitize sheet name for AWS Bedrock (alphanumeric, whitespace, hyphens, parentheses, square brackets only)
+                    # Remove special characters and replace multiple spaces with single space
+                    sanitized_sheet_name = re.sub(r'[^\w\s\-\(\)\[\]]', '', sheet_name)
+                    sanitized_sheet_name = re.sub(r'\s+', ' ', sanitized_sheet_name).strip()
+                    
                     # Define temporary file name for each sheet
                     temp_file_path = os.path.join(temp_dir, f"{sheet_name}.xlsx")
                     temp_files.append(temp_file_path)
@@ -203,7 +209,7 @@ class Chains:
                     
                     # Construct the document message
                     inferenceConfig = {
-                        "maxTokens": 6000,
+                        "maxTokens": 12000,  # Increased from 6000 to handle larger sheets
                         "temperature": 0.0,
                         "topP": 1.0
                     }
@@ -214,7 +220,7 @@ class Chains:
                             "content": [
                                 {
                                     "document": {
-                                        "name": f"sheet_{sheet_name}",
+                                        "name": f"sheet_{sanitized_sheet_name}",
                                         "format": "xlsx",
                                         "source": {
                                             "bytes": sheet_bytes
