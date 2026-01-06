@@ -169,6 +169,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             question_type = q.get("question_type", "text") if isinstance(q, dict) else "text"
             question_label = q.get("question_label") if isinstance(q, dict) else None
             choices = q.get("choices") if isinstance(q, dict) and "choices" in q else None
+            section_title = q.get("section_title") if isinstance(q, dict) else None
+
             try:
                 # Build chat_history string from last up to 3 Q&A pairs
                 chat_history = ""
@@ -202,6 +204,9 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 answer_obj["question_label"] = question_label
             if choices:
                 answer_obj["choices"] = choices
+            if section_title is not None:
+                answer_obj["section_title"] = section_title
+
             answers.append(answer_obj)
             
             # Persist this Q/A to Redis so future runs can use it, and append locally for this run
