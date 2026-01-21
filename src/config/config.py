@@ -6,7 +6,7 @@ import re
 # load_dotenv('./src/config/dev.env')
 
 env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:PORT', 'OPENSEARCH:HOST',
-                    'INDEX_NAME', 'SERVICE', 'BEDROCK_URL_ENDPOINT', 'RETRIEVED_DOCUMENT_SIZE',
+                    'INDEX_NAME', 'SERVICE', 'BEDROCK_URL_ENDPOINT','BEDROCK_GUARDRAIL_ID','BEDROCK_GUARDRAIL_VERSION','RETRIEVED_DOCUMENT_SIZE',
                     'BEDROCK_SONNET_MODEL_ID', 'BEDROCK_HAIKU_MODEL_ID','BEDROCK_SONNET_3_7_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
                     'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH']
 
@@ -38,6 +38,8 @@ opensearch_port = env_variable['OPENSEARCH:PORT']
 opensearch_host = env_variable['OPENSEARCH:HOST']
 index_name = env_variable['INDEX_NAME']
 bedrock_url_endpoint = env_variable['BEDROCK_URL_ENDPOINT']
+bedrock_guardrail_id = env_variable.get('BEDROCK_GUARDRAIL_ID', '')
+bedrock_guardrail_version = env_variable.get('BEDROCK_GUARDRAIL_VERSION', '')
 retrieved_document_size = env_variable['RETRIEVED_DOCUMENT_SIZE']
 service = env_variable['SERVICE']
 bedrock_sonnet_model_id = env_variable['BEDROCK_SONNET_MODEL_ID']

@@ -25,6 +25,11 @@ class Chains:
         self.sonnet_3_7_model_id = config.bedrock_sonnet_3_7_model_id
 
         self.bedrock_client = AWSClass().get_bedrock_client()
+
+        # Guardrail configuration for Q&A only
+        self.guardrail_id = config.bedrock_guardrail_id
+        self.guardrail_version = config.bedrock_guardrail_version
+
         self.kwargs = {
             "max_tokens": 3000,
             "temperature": 0.0,
@@ -51,6 +56,11 @@ class Chains:
         self.sonnet_model = ChatBedrock(client=self.bedrock_client,
                                         model_id=self.sonnet_model_id,
                                         model_kwargs=self.kwargs,
+                                        guardrails={
+                                                "guardrailIdentifier": self.guardrail_id,
+                                                "guardrailVersion": self.guardrail_version,
+                                                "trace": False,
+                                                },
                                         provider='anthropic'
                                         )
         
@@ -65,7 +75,8 @@ class Chains:
     
     def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
-        print(retriver)
+        #print retereived docs
+        # print(retriver)
         salt = secrets.token_hex(8)
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
@@ -121,8 +132,8 @@ class Chains:
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
-            # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
-            formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
+            formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+            # formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
 
             # Construct the document message
             inferenceConfig = {
