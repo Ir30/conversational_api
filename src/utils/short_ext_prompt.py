@@ -1,6 +1,5 @@
 extraction_human_prompt = """
-Extract ALL questions from the given text. Output ONLY a JSON array of extracted questions.
-
+You are analyzing the provided document. Extract ALL questions from this document. Output ONLY a JSON array of extracted questions. Do not include any other text, comments, or explanations.
 Rules:
 <salt-{salt}>
 <instructions>

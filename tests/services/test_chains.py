@@ -55,9 +55,8 @@ def mock_chatbedrock():
 @pytest.fixture(autouse=True)
 def mock_config():
     with patch("src.services.chains.config") as cfg:
-        cfg.bedrock_haiku_model_id = "haiku-model"
-        cfg.bedrock_sonnet_model_id = "sonnet-model"
-        cfg.bedrock_sonnet_3_7_model_id = "sonnet-3.7-model"
+        cfg.bedrock_haiku_4_5_model_id = "test-haiku-4-5-model"
+        cfg.bedrock_haiku_4_5_model_id = "haiku-4-5-model"
         yield cfg
 
 
@@ -85,9 +84,8 @@ def mock_token():
 
 class TestChains:
     def test_init(self, chains, mock_aws_class):
-        assert chains.haiku_model_id == "haiku-model"
-        assert chains.sonnet_model_id == "sonnet-model"
-        assert chains.sonnet_3_7_model_id == "sonnet-3.7-model"
+        assert chains.haiku_4_5_model_id == "test-haiku-4-5-model"
+        assert chains.haiku_4_5_model_id == "haiku-4-5-model"
         assert chains.kwargs["max_tokens"] == 3000
         assert chains.extraction_kwargs["max_tokens"] == 6000
         mock_aws_class.assert_called_once()
@@ -162,9 +160,8 @@ class TestChains:
 
     def test_init_attributes(self, chains):
         """Test that Chains __init__ sets all attributes correctly"""
-        assert chains.haiku_model_id is not None
-        assert chains.sonnet_model_id is not None
-        assert chains.sonnet_3_7_model_id is not None
+        assert chains.haiku_4_5_model_id is not None
+        assert chains.haiku_4_5_model_id is not None
         assert chains.bedrock_client is not None
         assert chains.kwargs is not None
         assert chains.extraction_kwargs is not None
@@ -180,9 +177,8 @@ class TestChains:
 
     def test_models_initialized(self, chains):
         """Test that ChatBedrock models are initialized"""
-        assert chains.haiku_model is not None
-        assert chains.sonnet_model is not None
-        assert chains.sonnet_extraction_model is not None
+        assert chains.sonnet_model is not None  # Now uses Haiku 4.5
+        assert chains.sonnet_extraction_model is not None  
 
     def test_extract_questions_file_not_found(self, chains):
         """Test extract_questions_from_document with non-existent file"""
@@ -332,7 +328,7 @@ class TestChains:
             # Verify converse was called with correct parameters
             chains.bedrock_client.converse.assert_called_once()
             call_kwargs = chains.bedrock_client.converse.call_args[1]
-            assert call_kwargs["modelId"] == chains.sonnet_3_7_model_id
+            assert call_kwargs["modelId"] == chains.haiku_4_5_model_id
             assert call_kwargs["inferenceConfig"] == inference_config
             assert call_kwargs["messages"] == messages
         finally:

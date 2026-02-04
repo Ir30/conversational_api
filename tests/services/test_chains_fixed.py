@@ -31,9 +31,7 @@ def mock_aws_class():
 @pytest.fixture
 def mock_config():
     with patch('src.services.chains.config') as cfg:
-        cfg.bedrock_haiku_model_id = 'test-haiku-model'
-        cfg.bedrock_sonnet_model_id = 'test-sonnet-model'
-        cfg.bedrock_sonnet_3_7_model_id = 'test-sonnet-3.7-model'
+        cfg.bedrock_haiku_4_5_model_id = 'test-haiku-4-5-model'
         yield cfg
 
 @pytest.fixture

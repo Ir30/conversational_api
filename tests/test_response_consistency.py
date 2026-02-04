@@ -23,9 +23,8 @@ class TestDeterministicSalt:
             instance = mock_chat.return_value
             instance.ainvoke = AsyncMock(return_value="Test answer")
             
-            cfg.bedrock_haiku_model_id = "haiku-model"
-            cfg.bedrock_sonnet_model_id = "sonnet-model"
-            cfg.bedrock_sonnet_3_7_model_id = "sonnet-3.7-model"
+            cfg.bedrock_haiku_4_5_model_id = "test-haiku-4-5-model"
+            cfg.bedrock_haiku_4_5_model_id = "haiku-4-5-model"
             
             yield {'aws': mock_aws, 'chat': mock_chat, 'config': cfg, 'instance': instance}
 
