@@ -1,5 +1,6 @@
 import json
 import time
+import os
 import redis
 from src.auth.aws import AWSClass
 from src.auth.vaultapi import VaultApi
@@ -8,18 +9,24 @@ import src.config.config as config
 
 class RedisHelper:
     def __init__(self, aws_class=AWSClass()):
-        response = VaultApi(aws_class).get_kv(config.env_variable.get('REDIS_VAULT_PATH'))
-        try:
-            data = response.json()
-        except Exception as e:
-            print("Vault raw response:", response.text)
-            raise Exception(f"Failed to parse Vault response as JSON: {e}\nRaw response: {response.text}")
-        kv_auth = (
-            data.get('data', {})
-            .get('data', {})
-            .get('credential', {})
-            .get('auth')
-        )
+        # Allow local dry-runs by providing REDIS_PASSWORD env var to bypass Vault
+        kv_auth = None
+        env_pw = os.environ.get('REDIS_PASSWORD') or config.env_variable.get('REDIS_PASSWORD')
+        if env_pw:
+            kv_auth = env_pw
+        else:
+            response = VaultApi(aws_class).get_kv(config.env_variable.get('REDIS_VAULT_PATH'))
+            try:
+                data = response.json()
+            except Exception as e:
+                print("Vault raw response:", getattr(response, 'text', str(response)))
+                raise Exception(f"Failed to parse Vault response as JSON: {e}\nRaw response: {getattr(response, 'text', str(response))}")
+            kv_auth = (
+                data.get('data', {})
+                .get('data', {})
+                .get('credential', {})
+                .get('auth')
+            )
         self.redis_client = redis.Redis(
             host=config.env_variable.get('REDIS:HOST'),
             port=int(config.env_variable.get('REDIS:PORT')),
