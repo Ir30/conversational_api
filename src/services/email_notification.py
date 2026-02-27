@@ -31,7 +31,7 @@ async def send_notification_email(submission_id: int, email_id: str, document_na
         html_body = template.render(submission_id=submission_id, document_name=document_name, APPROVAL_LINK=APPROVAL_LINK)
         
         send_email_security_questionnair(toaddr=to_email,subject=subject,content=html_body,fromaddr=from_addr)
-        logger.info(f"Email sent successfully to {to_email}")
+        # logger.info(f"Email sent successfully to {to_email}")
     except Exception as e:
         logger.error(f"Failed to send notification email: {str(e)}")
 
