@@ -282,8 +282,8 @@ def sf_fetch_email(submission_id):
         cursor = conn.cursor()
         cursor.execute(f"""
             SELECT FILE_NAME, SUBMITTED_BY
-            FROM questionnaire_submissions
-            WHERE submission_id = {submission_id};
+            FROM {config.sf_database}.TECH_OPS.QUESTIONNAIRE_SUBMISSIONS
+            WHERE SUBMISSION_ID = {submission_id};
         """)
         result = cursor.fetchone()
         if result:
