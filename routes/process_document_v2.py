@@ -11,7 +11,7 @@ from src.auth.aws import AWSClass
 from src.services.chains import Chains
 from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
-from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history
+from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
 from src.services.email_notification import send_notification_email
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -19,14 +19,12 @@ logger = logging.getLogger(__name__)
 class ProcessDocumentRequest(BaseModel):
     s3_path: str
     submission_id: int
-    email_id: str
 
 @router.post('/process_document_v2')
 async def process_document(request: ProcessDocumentRequest, background_tasks: BackgroundTasks):
     try:
         s3_path = request.s3_path
         submission_id = request.submission_id
-        email_id = request.email_id
         extension = os.path.splitext(s3_path)[1].lower()
         temp_file_path = f"temp_{uuid.uuid4()}{extension}"
         aws = AWSClass()
@@ -50,14 +48,14 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
             f.write(placeholder_json)
         s3.upload_file(local_json_path, bucket, output_s3_path)
         # pass the original object key so we can scope short-term memory in Redis per-document
-        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, key,submission_id, email_id)
+        background_tasks.add_task(process_llm_and_upload, temp_file_path, bucket, output_s3_path, key,submission_id)
         return ResponseHandler.create_valid_response_with_body({"output_s3_path": output_s3_path})
     except Exception as e:
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
 
-def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, email_id, retry_from_generation=False, extracted_questions=None):
+def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None):
     extraction_complete = False
     questions = None
     
@@ -232,10 +230,11 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
         
         sf_gen_complete(submission_id)
         sf_update_history(submission_id)
+        document_name, email_id = sf_fetch_email(submission_id)
+        logger.info(f"Email fetched for submission_id {submission_id}: {email_id} with file_name: {document_name}") 
         
         # Extract document name from output path (without extension)
         document_name = os.path.splitext(os.path.basename(output_s3_path))[0]
-        
         try:
             loop.run_until_complete(send_notification_email(submission_id, email_id, document_name))
         except Exception as email_error:
@@ -259,7 +258,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             logger.info("Extraction was successful, retrying from generation phase...")
             try:
                 # Attempt retry from generation phase
-                return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, email_id, retry_from_generation=True, extracted_questions=questions)
+                return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True, extracted_questions=questions)
             except Exception as retry_e:
                 logger.error(f"Retry also failed: {retry_e}")
                 sf_gen_failed(submission_id)

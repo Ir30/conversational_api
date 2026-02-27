@@ -275,3 +275,32 @@ def sf_update_history(submission_id):
             conn.close()
         except:
             pass 
+
+def sf_fetch_email(submission_id):
+    try:
+        conn = Snowflake().conn
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            SELECT FILE_NAME, SUBMITTED_BY
+            FROM questionnaire_submissions
+            WHERE submission_id = {submission_id};
+        """)
+        result = cursor.fetchone()
+        if result:
+            file_name, submitted_by = result
+            email = f"{submitted_by}@verisk.com"
+            return file_name, email
+        else:
+            return None, None
+    except snowflake.connector.Error as sf_error:
+        logger.error(f"Snowflake connection/query error in sf_fetch_email for submission_id {submission_id}: {sf_error}")
+        return None, None
+    except Exception as e:
+        logger.error(f"Unexpected error in sf_fetch_email for submission_id {submission_id}: {e}")
+        return None, None
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except:
+            pass
