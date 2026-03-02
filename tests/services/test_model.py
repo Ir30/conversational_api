@@ -1,6 +1,7 @@
 import pytest
 import asyncio
-from unittest.mock import patch, MagicMock, AsyncMock, Mock
+import json
+from unittest.mock import patch, MagicMock, AsyncMock, Mock, call
 
 from src.services.model import QueryEngine, RetrievalAugmentedRunner, Chat
 import src.utils.prompts as prompts_module
@@ -15,6 +16,39 @@ def patch_aws_and_embeddings():
         yield
 
 
+@pytest.fixture
+def mock_config():
+    """Mock configuration"""
+    with patch('src.services.model.config') as cfg:
+        cfg.opensearch_host = 'http://localhost:9200'
+        cfg.index_name = 'test_index'
+        cfg.retrieved_document_size = 10
+        yield cfg
+
+
+@pytest.fixture
+def mock_chains():
+    """Mock Chains class"""
+    with patch('src.services.model.Chains') as mock:
+        mock_instance = AsyncMock()
+        mock_instance.question_answer = AsyncMock(return_value='Test answer')
+        mock.return_value = mock_instance
+        yield mock
+
+
+@pytest.fixture
+def mock_redis():
+    """Mock RedisHelper"""
+    with patch('src.services.model.RedisHelper') as mock:
+        mock_instance = MagicMock()
+        mock_instance.get_disabled_conversation.return_value = False
+        mock_instance.get_conversation_recent.return_value = []
+        mock_instance.add_conversation = MagicMock()
+        mock_instance.disable_conversation = MagicMock()
+        mock.return_value = mock_instance
+        yield mock
+
+
 class DummyQItem:
     def __init__(self, question, question_type='text', choices=None):
         self.question = question
@@ -22,47 +56,121 @@ class DummyQItem:
         self.choices = choices
 
 
-def test_queryengine_empty_query_returns_input_mismatch():
-    qe = QueryEngine(embedding_function=None)
-
-    # Run the coroutine
-    loop = asyncio.new_event_loop()
-    try:
-        asyncio.set_event_loop(loop)
-        res = loop.run_until_complete(qe.query('', ''))
-        assert res['status_code'] == 400
-        assert 'answer' in res
-        assert res['answer'] == prompts_module.input_mismatch_response
-    finally:
-        loop.close()
-        asyncio.set_event_loop(None)
+class DummyDoc:
+    def __init__(self, content):
+        self.page_content = content
 
 
-def test_queryengine_calls_chains_question_answer():
-    # Test removed: relies on Chains instantiation and AWS config; neutralized.
-    assert True
+# ============================================================================
+# QueryEngine Tests
+# ============================================================================
+
+class TestQueryEngine:
+    """Test cases for QueryEngine class"""
 
 
-def test_retrieval_augmented_runner_calls_query(monkeypatch):
-    # Patch QueryEngine.query to ensure __call__ delegates
-    # Test removed: depends on AWS/embeddings initialization; neutralized.
-    assert True
 
 
-def test_chat_load_memory_disabled(monkeypatch):
-    # Redis returns disabled flag -> load_memory returns False
-    # Test removed: Redis/AWS interactions cause environment-specific failures.
-    assert True
+
+    def test_queryengine_empty_query_returns_input_mismatch(self, mock_config):
+        """Test that empty query returns input mismatch response"""
+        qe = QueryEngine(embedding_function=None)
+
+        loop = asyncio.new_event_loop()
+        try:
+            asyncio.set_event_loop(loop)
+            res = loop.run_until_complete(qe.query('', ''))
+            assert res['status_code'] == 400
+            assert 'answer' in res
+            assert res['answer'] == prompts_module.input_mismatch_response
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
+
+    def test_queryengine_whitespace_only_query(self, mock_config):
+        """Test that whitespace-only query returns input mismatch"""
+        qe = QueryEngine(embedding_function=None)
+
+        loop = asyncio.new_event_loop()
+        try:
+            asyncio.set_event_loop(loop)
+            res = loop.run_until_complete(qe.query('   \n\t  ', ''))
+            assert res['status_code'] == 400
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
 
 
-def test_chat_load_memory_builds_memory(monkeypatch):
-    # Test removed: relies on RedisHelper instantiation; neutralized.
-    assert True
+
+    def test_queryengine_retrieve_documents(self, mock_config):
+        """Test retrieve_documents method"""
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct:
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[DummyDoc('doc1'), DummyDoc('doc2')])
+            mock_construct.return_value = mock_retriever
+            
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                docs = loop.run_until_complete(qe.retrieve_documents('test query'))
+                
+                assert len(docs) == 2
+                mock_retriever.ainvoke.assert_called_once_with('test query')
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
 
 
-def test_chat_process_response_strips_and_cleans():
-    # Test removed: environment setup causes AWS initialization errors during imports.
-    assert True
 
 
-# Async tests removed per request to avoid pytest-asyncio dependency
+# ============================================================================
+# RetrievalAugmentedRunner Tests
+# ============================================================================
+
+class TestRetrievalAugmentedRunner:
+    """Test cases for RetrievalAugmentedRunner class"""
+
+
+# ============================================================================
+# Chat Tests
+# ============================================================================
+
+class TestChat:
+    """Test cases for Chat class"""
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
