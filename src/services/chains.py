@@ -11,6 +11,8 @@ import pandas as pd
 import tempfile
 import secrets
 import re
+import logging 
+logger = logging.getLogger(__name__)
 
 class Chains:
     def __init__(self):
@@ -119,6 +121,7 @@ class Chains:
             
             # Special handling for Excel files - return early
             if file_extension in ['.xlsx', '.xls']:
+                logger.info(f"Processing as Excel file: {document_file_path}")
                 return await self._process_excel(document_file_path)
 
             # Process non-Excel files (PDF, DOCX, etc.)
@@ -131,7 +134,7 @@ class Chains:
 
             # Construct the document message
             inferenceConfig = {
-                "maxTokens": 12000,
+                "maxTokens": 25000,  # Increased from 6000 to handle larger documents
                 "temperature": 0.0    
             }
 
@@ -213,7 +216,7 @@ class Chains:
                     
                     # Construct the document message
                     inferenceConfig = {
-                        "maxTokens": 12000,  # Increased from 6000 to handle larger sheets
+                        "maxTokens": 25000,  # Increased from 6000 to handle larger sheets
                         "temperature": 0.0
                     }
                     
@@ -244,6 +247,7 @@ class Chains:
                         content = response['output']['message']['content']
                         if content and len(content) > 0:
                             sheet_result = content[0]['text']
+                            # print(f"Raw response for sheet '{sheet_name}': {sheet_result}")
                             sheet_result = sheet_result.strip()
                             if sheet_result.startswith('```'):
                                 # Remove opening ``` or ```json
