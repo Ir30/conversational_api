@@ -6,9 +6,10 @@ import re
 # load_dotenv('./src/config/dev.env')
 
 env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:PORT', 'OPENSEARCH:HOST',
-                    'INDEX_NAME', 'SERVICE', 'BEDROCK_URL_ENDPOINT', 'RETRIEVED_DOCUMENT_SIZE',
-                    'BEDROCK_SONNET_MODEL_ID', 'BEDROCK_HAIKU_MODEL_ID','BEDROCK_SONNET_3_7_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
-                    'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH']
+                    'INDEX_NAME', 'ENV', 'SERVICE', 'BEDROCK_URL_ENDPOINT','BEDROCK_GUARDRAIL_ID','BEDROCK_GUARDRAIL_VERSION','RETRIEVED_DOCUMENT_SIZE',
+                    'BEDROCK_HAIKU_4_5_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
+                    'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH',
+                    'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -37,12 +38,13 @@ api_version = env_variable['API_VERSION']
 opensearch_port = env_variable['OPENSEARCH:PORT']
 opensearch_host = env_variable['OPENSEARCH:HOST']
 index_name = env_variable['INDEX_NAME']
+env = env_variable['ENV']
 bedrock_url_endpoint = env_variable['BEDROCK_URL_ENDPOINT']
+bedrock_guardrail_id = env_variable['BEDROCK_GUARDRAIL_ID']
+bedrock_guardrail_version = env_variable['BEDROCK_GUARDRAIL_VERSION']
 retrieved_document_size = env_variable['RETRIEVED_DOCUMENT_SIZE']
 service = env_variable['SERVICE']
-bedrock_sonnet_model_id = env_variable['BEDROCK_SONNET_MODEL_ID']
-bedrock_haiku_model_id = env_variable['BEDROCK_HAIKU_MODEL_ID']
-bedrock_sonnet_3_7_model_id = env_variable['BEDROCK_SONNET_3_7_MODEL_ID']
+bedrock_haiku_4_5_model_id = env_variable['BEDROCK_HAIKU_4_5_MODEL_ID']
 app_id = env_variable['APP_ID']
 vault_url = env_variable['VAULT_URL']
 redis_host = env_variable['REDIS:HOST']
@@ -56,3 +58,7 @@ sf_authenticator = env_variable['SF_AUTHENTICATOR']
 sf_account = env_variable['SF_ACCOUNT']
 sf_database = env_variable['SF_DATABASE']
 sf_vault_path = env_variable['SF_VAULT_PATH']
+smtp_host = env_variable['SMTP_HOST']
+smtp_port = env_variable['SMTP_PORT']
+front_end_url = env_variable['FRONT_END_URL']
+from_addr = env_variable['FROM_ADDR']

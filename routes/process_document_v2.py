@@ -11,7 +11,8 @@ from src.auth.aws import AWSClass
 from src.services.chains import Chains
 from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
-from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history
+from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
+from src.services.email_notification import send_notification_email
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,16 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
         
         sf_gen_complete(submission_id)
         sf_update_history(submission_id)
+        document_name, email_id = sf_fetch_email(submission_id)
+        logger.info(f"Email fetched for submission_id {submission_id}: {email_id} with file_name: {document_name}") 
+        
+        # Extract document name from output path (without extension)
+        document_name = os.path.splitext(os.path.basename(output_s3_path))[0]
+        try:
+            loop.run_until_complete(send_notification_email(submission_id, email_id, document_name))
+        except Exception as email_error:
+            logger.error(f"Failed to send notification email: {email_error}")
+            # Process already succeeded, just log and continue
         logger.info(f"Background LLM processing complete. Uploaded answers to S3: {output_s3_path}")
         
         # Clean up backup files on success

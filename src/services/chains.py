@@ -20,11 +20,14 @@ class Chains:
         self.extraction_prompt_short = short_ext_prompt
         self.config = config
 
-        self.haiku_model_id = config.bedrock_haiku_model_id
-        self.sonnet_model_id = config.bedrock_sonnet_model_id
-        self.sonnet_3_7_model_id = config.bedrock_sonnet_3_7_model_id
+        self.haiku_4_5_model_id = config.bedrock_haiku_4_5_model_id
 
         self.bedrock_client = AWSClass().get_bedrock_client()
+
+        # Guardrail configuration for Q&A only
+        self.guardrail_id = config.bedrock_guardrail_id
+        self.guardrail_version = config.bedrock_guardrail_version
+
         self.kwargs = {
             "max_tokens": 3000,
             "temperature": 0.0,
@@ -43,19 +46,20 @@ class Chains:
             '.xls': 'xls',
             '.xlsx': 'xlsx'
         }
-        self.haiku_model = ChatBedrock(client=self.bedrock_client,
-                                       model_id=self.haiku_model_id,
-                                       model_kwargs=self.extraction_kwargs,
-                                       provider='anthropic'
-                                       )
-        self.sonnet_model = ChatBedrock(client=self.bedrock_client,
-                                        model_id=self.sonnet_model_id,
+        
+        self.haiku_4_5_model = ChatBedrock(client=self.bedrock_client,
+                                        model_id=self.haiku_4_5_model_id,
                                         model_kwargs=self.kwargs,
+                                        guardrails={
+                                                "guardrailIdentifier": self.guardrail_id,
+                                                "guardrailVersion": self.guardrail_version,
+                                                "trace": False,
+                                                },
                                         provider='anthropic'
                                         )
         
-        self.sonnet_extraction_model = ChatBedrock(client=self.bedrock_client,
-                                        model_id=self.sonnet_3_7_model_id,
+        self.haiku_4_5_extraction_model = ChatBedrock(client=self.bedrock_client,
+                                        model_id=self.haiku_4_5_model_id,
                                         model_kwargs=self.extraction_kwargs,
                                         provider='anthropic'
                                         )
@@ -65,14 +69,15 @@ class Chains:
     
     def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
-        print(retriver)
+        #print retereived docs
+        # print(retriver)
         salt = secrets.token_hex(8)
         if verbose:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT
             rag_chain_from_docs = (
                     {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt), 'chat_history': RunnableLambda(lambda _: memory)}
                     | prompt
-                    | self.sonnet_model
+                    | self.haiku_4_5_model
                     | StrOutputParser()
             )
             return rag_chain_from_docs.ainvoke(question)
@@ -81,7 +86,7 @@ class Chains:
             rag_chain_from_docs = (
                     {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)}
                     | prompt
-                    | self.sonnet_model
+                    | self.haiku_4_5_model
                     | StrOutputParser()
             )
             return rag_chain_from_docs.ainvoke(question)
@@ -92,7 +97,7 @@ class Chains:
         extraction_chain = (
             {'input_text': RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt)} 
             | extraction_prompt
-            | self.sonnet_extraction_model
+            | self.haiku_4_5_extraction_model
             | StrOutputParser()
         )
         
@@ -121,14 +126,13 @@ class Chains:
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
-            # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
-            formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
+            formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
+            # formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
 
             # Construct the document message
             inferenceConfig = {
                 "maxTokens": 12000,
-                "temperature": 0.0,
-                "topP": 1.0
+                "temperature": 0.0    
             }
 
             messages = [
@@ -210,8 +214,7 @@ class Chains:
                     # Construct the document message
                     inferenceConfig = {
                         "maxTokens": 12000,  # Increased from 6000 to handle larger sheets
-                        "temperature": 0.0,
-                        "topP": 1.0
+                        "temperature": 0.0
                     }
                     
                     messages = [
@@ -241,6 +244,13 @@ class Chains:
                         content = response['output']['message']['content']
                         if content and len(content) > 0:
                             sheet_result = content[0]['text']
+                            sheet_result = sheet_result.strip()
+                            if sheet_result.startswith('```'):
+                                # Remove opening ``` or ```json
+                                sheet_result = sheet_result.lstrip('`').lstrip('json').lstrip('`').strip()
+                                # Remove closing ```
+                                if sheet_result.endswith('```'):
+                                    sheet_result = sheet_result[:-3].strip()
                         
                             
                             # Parse the JSON response
@@ -287,7 +297,7 @@ class Chains:
         response = await loop.run_in_executor(
             None, 
             lambda: self.bedrock_client.converse(
-                modelId=self.sonnet_3_7_model_id,
+                modelId=self.haiku_4_5_model_id,
                 messages=messages,
                 inferenceConfig=inferenceConfig
             )

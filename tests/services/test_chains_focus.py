@@ -7,9 +7,7 @@ from src.services.chains import Chains
 @pytest.fixture
 def mock_config():
     with patch('src.services.chains.config') as cfg:
-        cfg.bedrock_haiku_model_id = 'h'
-        cfg.bedrock_sonnet_model_id = 's'
-        cfg.bedrock_sonnet_3_7_model_id = 's37'
+        cfg.bedrock_haiku_4_5_model_id = 'h45'
         yield cfg
 
 def test_format_docs_simple(mock_config):
