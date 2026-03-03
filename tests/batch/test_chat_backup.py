@@ -4,6 +4,18 @@ import pytest
 from src.batch import chat_backup
 
 
+# simple replacement for multiprocessing.Pool in tests
+class DummyPool:
+    def __init__(self, *a, **k):
+        pass
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def map(self, func, iterable):
+        return [func(u) for u in iterable]
+
+
 class MockS3Client:
     def __init__(self):
         self.calls = []
@@ -455,6 +467,96 @@ class TestBackupAndCollectUserConversations:
         
         # Should return empty list, not raise
         assert result == []
+
+
+def test_main_success(monkeypatch, capsys):
+    """Ensure main() runs successfully when dependencies behave."""
+    import src.batch.chat_backup as chat_backup
+
+    # fake environment dates
+    monkeypatch.setenv('start_date', '')
+    monkeypatch.setenv('end_date', '')
+
+    # create a fake redis client that returns one active key
+    fake_client = Mock()
+    fake_client.scan_iter.return_value = [b'user1:cto:active']
+    fake_client.zrangebyscore = Mock(return_value=[(b'conv1', 1)])
+
+    class FakeRedisHelper:
+        def get_client(self):
+            return fake_client
+    monkeypatch.setattr(chat_backup, 'RedisHelper', FakeRedisHelper)
+
+    # patch AWSClass to avoid real calls
+    monkeypatch.setattr(chat_backup, 'AWSClass', lambda: Mock(get_s3_client=Mock()))
+
+    # patch Pool to simple context manager
+    class DummyPool:
+        def __init__(self, *a, **k):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def map(self, func, iterable):
+            # call func manually to simulate
+            return [func(u) for u in iterable]
+    monkeypatch.setattr(chat_backup, 'Pool', DummyPool)
+
+    # force check_partial to return defined range
+    monkeypatch.setattr(chat_backup, 'check_partial_and_get_date_range', lambda: (True, '2025-01-01', '2025-01-01'))
+
+    # override argparse to provide predictable args
+    class DummyArgs:
+        bucket = 'bucket'
+        prefix = None
+        dry_run = False
+    monkeypatch.setattr(chat_backup, 'argparse', Mock(ArgumentParser=lambda **kw: Mock(parse_args=lambda: DummyArgs())))
+
+    result = chat_backup.main()
+    assert result is True
+
+    out = capsys.readouterr().out
+    assert 'Starting chat backup job' in out
+    assert 'Backup Job Summary' in out
+
+
+def test_main_failure_throws(monkeypatch):
+    """If check_partial_and_get_date_range raises, main should return False."""
+    import src.batch.chat_backup as chat_backup
+    monkeypatch.setattr(chat_backup, 'check_partial_and_get_date_range', lambda: (_ for _ in ()).throw(Exception("bad")))
+    # minimal stubs to avoid other errors
+    monkeypatch.setattr(chat_backup, 'RedisHelper', lambda: Mock(get_client=Mock(return_value=Mock(scan_iter=Mock(return_value=[])))))
+    monkeypatch.setattr(chat_backup, 'argparse', Mock(ArgumentParser=lambda **kw: Mock(parse_args=lambda: Mock(bucket=None, prefix=None, dry_run=False))))
+    monkeypatch.setattr(chat_backup, 'Pool', lambda *a, **k: DummyPool())
+    assert chat_backup.main() is False
+
+
+class DummyErrorPool:
+    def __init__(self, *a, **k): pass
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+    def map(self, func, iterable):
+        raise KeyboardInterrupt()
+
+
+def test_backup_conversation_error_branches(mock_redis_helper=None, mock_s3_client=None):
+    """Test exceptions in redis fetch and upload path of backup_conversation_history_to_s3."""
+    from src.batch.chat_backup import backup_conversation_history_to_s3
+    mock = Mock()
+    # make all redis calls fail
+    mock.get_conversation.side_effect = Exception("fail conv")
+    mock.get_deleted_conversation.side_effect = Exception("fail del")
+    mock.get_disabled_conversation.side_effect = Exception("fail dis")
+    mock.get_conversation_name.side_effect = Exception("fail name")
+
+    client = Mock()
+    client.put_object.side_effect = Exception("upload fail")
+
+    convs = ['plainid', ('tupleid', None)]
+    paths = backup_conversation_history_to_s3(mock, 'u', 't', convs, 'dir', False, client, 'bucket')
+    # upload failed for both so result list should be empty
+    assert paths == []
 
 
 if __name__ == '__main__':
