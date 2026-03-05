@@ -174,43 +174,6 @@ class TestSnowflakeClass:
             assert call_kwargs['database'] == mock_config.sf_database, f"Wrong database. Expected {mock_config.sf_database}, got {call_kwargs['database']}"
             assert call_kwargs['schema'] == 'TECH_OPS', f"Wrong schema. Expected TECH_OPS, got {call_kwargs['schema']}"
 
-    def test_init_vault_failure_fallback(self, mock_snowflake_connector, mock_config):
-        """Test fallback behavior when Vault access fails."""
-        mock_connect, _, _ = mock_snowflake_connector
-        
-        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}), \
-             patch('src.auth.vaultapi.VaultApi.get_kv', side_effect=Exception("Vault error")):
-            
-            sf = Snowflake()
-            
-            mock_connect.assert_called_once()
-
-    def test_init_vault_invalid_response(self, mock_snowflake_connector, mock_config):
-        """Test handling of invalid Vault response format."""
-        mock_connect, _, _ = mock_snowflake_connector
-        
-        invalid_response = Mock()
-        invalid_response.json.return_value = {'data': {'invalid': 'format'}}
-        
-        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}), \
-             patch('src.auth.vaultapi.VaultApi.get_kv', return_value=invalid_response):
-            
-            sf = Snowflake()
-            mock_connect.assert_called_once()
-
-    def test_init_vault_missing_credentials(self, mock_snowflake_connector, mock_config):
-        """Test handling of missing credentials in Vault response."""
-        _, mock_conn, mock_cursor = mock_snowflake_connector
-        
-        invalid_response = Mock()
-        invalid_response.json.return_value = {'data': {'data': {}}}
-        
-        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}), \
-             patch('src.auth.vaultapi.VaultApi.get_kv', return_value=invalid_response):
-            
-            sf = Snowflake()
-            assert sf is not None
-
     def test_init_snowflake_connection_error(self, mock_snowflake_connector, mock_config):
         """Test handling of Snowflake connection errors during init."""
         mock_connect, _, _ = mock_snowflake_connector

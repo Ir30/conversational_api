@@ -11,6 +11,8 @@ import pandas as pd
 import tempfile
 import secrets
 import re
+import logging 
+logger = logging.getLogger(__name__)
 
 class Chains:
     def __init__(self):
@@ -119,10 +121,12 @@ class Chains:
             
             # Special handling for Excel files - return early
             if file_extension in ['.xlsx', '.xls']:
+                logger.info(f"Processing as Excel file: {document_file_path}")
                 return await self._process_excel(document_file_path)
 
             # Process non-Excel files (PDF, DOCX, etc.)
             salt = secrets.token_hex(8)
+            logger.info(f"Processing as docx/pdf file: {document_file_path}")
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
@@ -131,7 +135,7 @@ class Chains:
 
             # Construct the document message
             inferenceConfig = {
-                "maxTokens": 12000,
+                "maxTokens": 30000,  # Increased from 6000 to handle larger documents
                 "temperature": 0.0    
             }
 
@@ -161,7 +165,27 @@ class Chains:
             if 'output' in response and 'message' in response['output']:
                 content = response['output']['message']['content']
                 if content and len(content) > 0:
-                    return content[0]['text']
+                    result = content[0]['text']
+                    # Clean up markdown code blocks (same as _process_excel)
+                    result = result.strip()
+                    if result.startswith('```'):
+                        result = result.lstrip('`').lstrip('json').lstrip('`').strip()
+                        if result.endswith('```'):
+                            result = result[:-3].strip()
+                    
+                    # Parse and ensure consistent format with Excel
+                    parsed_result = json.loads(result)
+                    if isinstance(parsed_result, list):
+                        # Wrap list in {"questions": [...]} for consistency with Excel
+                        formatted_result = {"questions": parsed_result}
+                    elif isinstance(parsed_result, dict) and 'questions' not in parsed_result:
+                        # If dict but no "questions" key, wrap it
+                        formatted_result = {"questions": [parsed_result]}
+                    else:
+                        # Already in correct format
+                        formatted_result = parsed_result
+                    
+                    return json.dumps(formatted_result, indent=2)
                 else:
                     raise ValueError("No content received in response")
             else:
@@ -213,7 +237,7 @@ class Chains:
                     
                     # Construct the document message
                     inferenceConfig = {
-                        "maxTokens": 12000,  # Increased from 6000 to handle larger sheets
+                        "maxTokens": 30000,  # Increased from 6000 to handle larger sheets
                         "temperature": 0.0
                     }
                     
@@ -244,6 +268,7 @@ class Chains:
                         content = response['output']['message']['content']
                         if content and len(content) > 0:
                             sheet_result = content[0]['text']
+                            # print(f"Raw response for sheet '{sheet_name}': {sheet_result}")
                             sheet_result = sheet_result.strip()
                             if sheet_result.startswith('```'):
                                 # Remove opening ``` or ```json
