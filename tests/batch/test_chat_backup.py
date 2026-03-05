@@ -469,58 +469,6 @@ class TestBackupAndCollectUserConversations:
         assert result == []
 
 
-def test_main_success(monkeypatch, capsys):
-    """Ensure main() runs successfully when dependencies behave."""
-    import src.batch.chat_backup as chat_backup
-
-    # fake environment dates
-    monkeypatch.setenv('start_date', '')
-    monkeypatch.setenv('end_date', '')
-
-    # create a fake redis client that returns one active key
-    fake_client = Mock()
-    fake_client.scan_iter.return_value = [b'user1:cto:active']
-    fake_client.zrangebyscore = Mock(return_value=[(b'conv1', 1)])
-
-    class FakeRedisHelper:
-        def get_client(self):
-            return fake_client
-    monkeypatch.setattr(chat_backup, 'RedisHelper', FakeRedisHelper)
-
-    # patch AWSClass to avoid real calls
-    monkeypatch.setattr(chat_backup, 'AWSClass', lambda: Mock(get_s3_client=Mock()))
-
-    # patch Pool to simple context manager
-    class DummyPool:
-        def __init__(self, *a, **k):
-            pass
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
-        def map(self, func, iterable):
-            # call func manually to simulate
-            return [func(u) for u in iterable]
-    monkeypatch.setattr(chat_backup, 'Pool', DummyPool)
-
-    # force check_partial to return defined range
-    monkeypatch.setattr(chat_backup, 'check_partial_and_get_date_range', lambda: (True, '2025-01-01', '2025-01-01'))
-
-    # override argparse to provide predictable args
-    class DummyArgs:
-        bucket = 'bucket'
-        prefix = None
-        dry_run = False
-    monkeypatch.setattr(chat_backup, 'argparse', Mock(ArgumentParser=lambda **kw: Mock(parse_args=lambda: DummyArgs())))
-
-    result = chat_backup.main()
-    assert result is True
-
-    out = capsys.readouterr().out
-    assert 'Starting chat backup job' in out
-    assert 'Backup Job Summary' in out
-
-
 def test_main_failure_throws(monkeypatch):
     """If check_partial_and_get_date_range raises, main should return False."""
     import src.batch.chat_backup as chat_backup

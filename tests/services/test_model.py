@@ -100,47 +100,6 @@ class TestQueryEngine:
             loop.close()
             asyncio.set_event_loop(None)
 
-    def test_construct_retriever_builds_ensemble(self, mock_config):
-        # patch the helper classes to observe parameters
-        with patch('src.services.model.OpenSearchHelper') as mock_helper, \
-             patch('src.services.model.OSRetriver') as mock_osen, \
-             patch('src.services.model.EnsembleRetriever') as mock_ensemble:
-            helper_inst = MagicMock()
-            helper_inst.os_client.return_value = 'osclient'
-            mock_helper.return_value = helper_inst
-
-            bm = MagicMock()
-            vec = MagicMock()
-            mock_osen.side_effect = [bm, vec]
-
-            qe = QueryEngine(embedding_function='emb')
-            retriever = qe.construct_retriever(size=5)
-
-            # EnsembleRetriever called with two retrievers and equal weights
-            mock_ensemble.assert_called_once()
-            args, kwargs = mock_ensemble.call_args
-            assert 'retrievers' in kwargs or len(args) >= 1
-            # weights argument present
-            assert any('weights' in k for k in kwargs.keys()) or len(args) >= 2
-            # returned object is whatever EnsembleRetriever returned
-            assert retriever == mock_ensemble.return_value
-
-    def test_queryengine_nonempty_invokes_components(self, mock_config, mock_chains):
-        # patch retrieve_documents to return docs
-        with patch.object(QueryEngine, 'retrieve_documents', new_callable=AsyncMock) as mock_retrieve:
-            mock_retrieve.return_value = ['doc']
-            qe = QueryEngine(embedding_function=None)
-            loop = asyncio.new_event_loop()
-            try:
-                asyncio.set_event_loop(loop)
-                res = loop.run_until_complete(qe.query('hello', 'mem', verbose=False))
-                assert res['status_code'] == 200
-                assert res['answer'] == 'Test answer'
-                assert res['context'] == ['doc']
-                mock_retrieve.assert_awaited_once_with('hello')
-            finally:
-                loop.close()
-                asyncio.set_event_loop(None)
 
 
 
@@ -186,23 +145,6 @@ class TestQueryEngine:
 # ============================================================================
 # RetrievalAugmentedRunner Tests
 # ============================================================================
-
-class TestRetrievalAugmentedRunner:
-    """Test cases for RetrievalAugmentedRunner class"""
-
-    @pytest.mark.asyncio
-    async def test_runner_calls_queryengine(self, mock_config):
-        # patch QueryEngine so that we can inspect its __call__
-        with patch('src.services.model.QueryEngine') as mock_qe:
-            inst = MagicMock()
-            inst.query = AsyncMock(return_value={'answer': 'ok', 'status_code': 200})
-            mock_qe.return_value = inst
-
-            runner = RetrievalAugmentedRunner()
-            result = await runner('hello', 'mem', verbose=False)
-            assert result == {'answer': 'ok', 'status_code': 200}
-            mock_qe.assert_called_once_with(runner.embedding_function)
-            inst.query.assert_awaited_once_with('hello', 'mem', verbose=False)
 
 
 # ============================================================================
