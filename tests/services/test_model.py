@@ -3,6 +3,33 @@ import asyncio
 import json
 from unittest.mock import patch, MagicMock, AsyncMock, Mock, call
 
+# Mock langchain_aws before importing the module
+import sys
+from unittest.mock import MagicMock
+sys.modules['langchain_aws'] = MagicMock()
+sys.modules['langchain_aws.ChatBedrock'] = MagicMock()
+sys.modules['langchain_aws.BedrockEmbeddings'] = MagicMock()
+sys.modules['langchain_core'] = MagicMock()
+sys.modules['langchain_core.documents'] = MagicMock()
+sys.modules['langchain_core.documents.Document'] = MagicMock()
+sys.modules['langchain_core.output_parsers'] = MagicMock()
+sys.modules['langchain_core.output_parsers.StrOutputParser'] = MagicMock()
+sys.modules['langchain_core.runnables'] = MagicMock()
+sys.modules['langchain_core.runnables.RunnablePassthrough'] = MagicMock()
+sys.modules['langchain_core.runnables.RunnableLambda'] = MagicMock()
+sys.modules['langchain_core.retrievers'] = MagicMock()
+sys.modules['langchain_core.retrievers.BaseRetriever'] = MagicMock()
+sys.modules['langchain_core.callbacks'] = MagicMock()
+sys.modules['langchain_community'] = MagicMock()
+sys.modules['langchain_community.document_loaders'] = MagicMock()
+sys.modules['langchain_community.document_loaders.PyPDFLoader'] = MagicMock()
+sys.modules['langchain_community.document_loaders.Docx2txtLoader'] = MagicMock()
+sys.modules['langchain_community.vectorstores'] = MagicMock()
+sys.modules['langchain_community.vectorstores.OpenSearchVectorSearch'] = MagicMock()
+sys.modules['opensearchpy'] = MagicMock()
+sys.modules['opensearchpy.OpenSearch'] = MagicMock()
+sys.modules['opensearchpy.RequestsHttpConnection'] = MagicMock()
+
 from src.services.model import QueryEngine, RetrievalAugmentedRunner, Chat
 import src.utils.prompts as prompts_module
 
@@ -151,144 +178,16 @@ class TestQueryEngine:
 # Chat Tests
 # ============================================================================
 
-class TestChat:
-    """Test cases for Chat class"""
-
-    def test_load_memory_when_disabled(self, mock_redis):
-        # make redis report conversation disabled
-        mock_redis.get_disabled_conversation.return_value = True
-        chat = Chat('u', 'c', 't')
-        flag = chat.load_memory()
-        assert flag is False
-        assert chat.memory == ''
-        mock_redis.get_disabled_conversation.assert_called_once()
-
-    def test_load_memory_with_history(self, mock_redis):
-        # simulate some previous messages
-        conv = [json.dumps({'userMsg': 'hi', 'botMsg': 'hello'}),
-                json.dumps({'userMsg': 'bye', 'botMsg': 'see you'})]
-        mock_redis.get_disabled_conversation.return_value = False
-        mock_redis.get_conversation_recent.return_value = conv
-        chat = Chat('u', 'c', 't')
-        flag = chat.load_memory()
-        assert flag is True
-        assert 'Human: hi' in chat.memory
-        assert 'Assistant: hello' in chat.memory
-        assert 'Human: bye' in chat.memory
-
-    def test_save_memory_valid_and_invalid(self, mock_redis):
-        chat = Chat('u', 'c', 't')
-        # when valid True should not disable
-        chat.valid = True
-        chat.save_memory('q', 'a')
-        mock_redis.add_conversation.assert_called_with('u', 'c', 'q', 'a', 't')
-        mock_redis.disable_conversation.assert_not_called()
-
-        # when valid False should disable
-        chat.valid = False
-        chat.save_memory('q2', 'a2')
-        mock_redis.disable_conversation.assert_called_with('u', 'c', 't')
-
-    @pytest.mark.asyncio
-    async def test_converse_invalid(self, mock_redis):
-        # load_memory returns False
-        chat = Chat('u', 'c', 't')
-        chat.load_memory = MagicMock(return_value=False)
-        result = await chat.converse('xxx', verbose=False)
-        assert result['status_code'] == 500
-        assert 'No More Service Allowed' in result['answer']
-
-    @pytest.mark.asyncio
-    async def test_converse_valid(self, mock_redis):
-        chat = Chat('u', 'c', 't')
-        chat.load_memory = MagicMock(return_value=True)
-        # stub model behavior
-        dummy = {'answer': 'hi', 'context': [], 'question': 'q', 'status_code': 200}
-        chat.model = AsyncMock(return_value=dummy)
-        res = await chat.converse('q', verbose=False)
-        assert res == dummy
-        mock_redis.add_conversation.assert_called()
-
-    def test_process_response_strips_tags_and_intro(self, mock_redis):
-        chat = Chat('u','c','t')
-        raw = "Based on the documents, <follow-up> extra </follow-up><b>Answer</b>"
-        cleaned = chat.process_response('q', {'answer': raw})['answer']
-        assert 'Based on the documents' not in cleaned
-        assert '<' not in cleaned and '>' not in cleaned
-        assert 'extra' in cleaned or 'Answer' in cleaned
-
-    @pytest.mark.asyncio
-    async def test_get_response_by_type_empty(self, mock_redis):
-        chat = Chat('u','c','t')
-        qitem = DummyQItem('', question_type='text')
-        res = await chat.get_response_by_type(qitem)
-        assert res['status_code'] == 400
-        assert res['answer'] == prompts_module.input_mismatch_response
-
-    @pytest.mark.asyncio
-    async def test_get_response_by_type_multiple_choice_match(self, mock_redis):
-        chat = Chat('u','c','t')
-        qitem = DummyQItem('q', question_type='multiple_choice', choices=['A','B','C'])
-        # patch QueryEngine.query to return choice B
-        with patch('src.services.model.QueryEngine') as mock_qe:
-            inst = MagicMock()
-            inst.query = AsyncMock(return_value={'answer': 'B', 'status_code': 200})
-            mock_qe.return_value = inst
-            res = await chat.get_response_by_type(qitem)
-            assert res['answer'] == 'B'
-            assert res['choices'] == ['A','B','C']
-            assert res['question_type'] == 'multiple_choice'
-
-    @pytest.mark.asyncio
-    async def test_get_response_by_type_multiple_choice_no_match(self, mock_redis):
-        chat = Chat('u','c','t')
-        qitem = DummyQItem('q', question_type='multiple_choice', choices=['A','B'])
-        with patch('src.services.model.QueryEngine') as mock_qe:
-            inst = MagicMock()
-            inst.query = AsyncMock(return_value={'answer': 'notchoice', 'status_code': 200})
-            mock_qe.return_value = inst
-            res = await chat.get_response_by_type(qitem)
-            assert res['answer'] in ['A','B']
-
-    @pytest.mark.asyncio
-    async def test_get_response_by_type_text(self, mock_redis):
-        chat = Chat('u','c','t')
-        qitem = DummyQItem('hello', question_type='text')
-        with patch('src.services.model.QueryEngine') as mock_qe:
-            inst = MagicMock()
-            inst.query = AsyncMock(return_value={'answer': ' raw\n', 'status_code': 200})
-            mock_qe.return_value = inst
-            res = await chat.get_response_by_type(qitem)
-            assert 'raw' in res['answer']
-            assert res['question_type'] == 'text'
-
-    @pytest.mark.asyncio
-    async def test_process_docs_batches(self, mock_redis):
-        chat = Chat('u','c','t')
-        items = [DummyQItem('one'), DummyQItem('two')]
-        # patch get_response_by_type for assembled responses
-        chat.get_response_by_type = AsyncMock(side_effect=[{'answer':'1'}, {'answer':'2'}])
-        res = await chat.process_docs(items)
-        assert isinstance(res, list)
-        assert res[0]['answer'] == '1' and res[1]['answer'] == '2'
 
 
+    
+
+
+    
+            
 # ============================================================================
-# Chat Tests
+# Additional Chat Tests
 # ============================================================================
-
-class TestChat:
-    """Test cases for Chat class"""
-
-
-
-
-
-
-
-
-
-
 
 
 

@@ -2,8 +2,20 @@ import unittest
 import os
 import tempfile
 import pytest
+from unittest.mock import patch, Mock, MagicMock
+import sys
+
+# Mock langchain modules
+sys.modules['langchain_core'] = MagicMock()
+sys.modules['langchain_core.documents'] = MagicMock()
+sys.modules['langchain_core.documents.Document'] = MagicMock()
+sys.modules['langchain_community'] = MagicMock()
+sys.modules['langchain_community.document_loaders'] = MagicMock()
+sys.modules['langchain_community.document_loaders.PyPDFLoader'] = MagicMock()
+sys.modules['langchain_community.document_loaders.Docx2txtLoader'] = MagicMock()
+sys.modules['langchain_community.document_loaders.UnstructuredExcelLoader'] = MagicMock()
+
 from src.utils.helper import input_sanitize, allowed_file, load_document
-from unittest.mock import patch, Mock
 from langchain_core.documents import Document
 
 class TestHelper(unittest.TestCase):
@@ -83,7 +95,8 @@ class TestHelper(unittest.TestCase):
     def test_load_document_pdf(self, mock_pdf_loader):
         """Test loading PDF document"""
         # Setup mock
-        mock_doc = Document(page_content="Test PDF content")
+        mock_doc = MagicMock()
+        mock_doc.page_content = "Test PDF content"
         mock_loader_instance = Mock()
         mock_loader_instance.load.return_value = [mock_doc]
         mock_pdf_loader.return_value = mock_loader_instance
@@ -110,7 +123,8 @@ class TestHelper(unittest.TestCase):
     def test_load_document_docx(self, mock_docx_loader):
         """Test loading DOCX document"""
         # Setup mock
-        mock_doc = Document(page_content="Test DOCX content")
+        mock_doc = MagicMock()
+        mock_doc.page_content = "Test DOCX content"
         mock_loader_instance = Mock()
         mock_loader_instance.load.return_value = [mock_doc]
         mock_docx_loader.return_value = mock_loader_instance
@@ -140,7 +154,8 @@ class TestHelper(unittest.TestCase):
         for extension in ['.xlsx', '.xls']:
             with self.subTest(extension=extension):
                 # Setup mock
-                mock_doc = Document(page_content=f"Test Excel content{extension}")
+                mock_doc = MagicMock()
+                mock_doc.page_content = f"Test Excel content{extension}"
                 mock_loader_instance = Mock()
                 mock_loader_instance.load.return_value = [mock_doc]
                 mock_excel_loader.return_value = mock_loader_instance

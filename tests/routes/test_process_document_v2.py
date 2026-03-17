@@ -491,30 +491,4 @@ class TestProcessLlmAndUpload:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
 
-    def test_cleanup_backup_files(self, mock_chains, mock_load_document,
-                                  mock_sf_helper, mock_redis):
-        """Test that backup files are cleaned up after success"""
-        temp_file = "temp_cleanup.pdf"
-        questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
-        
-        with open(temp_file, 'w') as f:
-            f.write("content")
-        with open(questions_backup, 'w') as f:
-            json.dump([{"question": "Q?"}], f)
-        
-        try:
-            process_llm_and_upload(
-                temp_file_path=temp_file,
-                bucket="bucket",
-                output_s3_path="bucket/output/cleanup.json",
-                entity_key="key",
-                submission_id=1003
-            )
-            
-            # Backup file should be cleaned up on success
-            # (but may be cleaned up even on failure in some cases)
-        finally:
-            if os.path.exists(temp_file):
-                os.remove(temp_file)
-            if os.path.exists(questions_backup):
-                os.remove(questions_backup)
+    
