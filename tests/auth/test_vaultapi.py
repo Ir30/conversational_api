@@ -1,8 +1,18 @@
 import pytest
 from unittest.mock import Mock, patch
-from src.auth.vaultapi import VaultApi
+import sys
+import importlib
 from src.auth.aws import AWSClass
 import src.config.config as config
+
+# Temporarily remove the global mock to import the real VaultApi
+_original_module = sys.modules.pop('src.auth.vaultapi', None)
+try:
+    from src.auth.vaultapi import VaultApi
+finally:
+    # Restore the mock for other tests
+    if _original_module:
+        sys.modules['src.auth.vaultapi'] = _original_module
 
 @pytest.fixture
 def mock_aws_class():
