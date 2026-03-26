@@ -43,7 +43,7 @@ class Snowflake:
                 logger.info(f"Failed to fetch Vault credentials: {e}")
         
         # Use local credentials if in local environment or Vault failed
-        elif is_local:
+        if is_local or (sf_user is None or sf_password is None):
             sf_user = config.sf_user
             sf_password = config.sf_password
             print(f"Using local config credentials")

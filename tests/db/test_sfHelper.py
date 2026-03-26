@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import Mock, patch, call
-from src.db.sfHelper import Snowflake, sf_ext_start, sf_gen_start, sf_ext_complete, sf_gen_complete, sf_ext_failed, sf_gen_failed, sf_update_history
+from src.db.sfHelper import Snowflake, sf_ext_start, sf_gen_start, sf_ext_complete, sf_gen_complete, sf_ext_failed, sf_gen_failed, sf_update_history, sf_fetch_email
 try:
     import snowflake.connector
 except Exception:
@@ -174,6 +174,39 @@ class TestSnowflakeClass:
             assert call_kwargs['database'] == mock_config.sf_database, f"Wrong database. Expected {mock_config.sf_database}, got {call_kwargs['database']}"
             assert call_kwargs['schema'] == 'TECH_OPS', f"Wrong schema. Expected TECH_OPS, got {call_kwargs['schema']}"
 
+    def test_init_vault_fallback_to_local(self, mock_snowflake_connector, mock_config):
+        """Test Snowflake initialization when Vault fails and falls back to local config."""
+        mock_connect, _, _ = mock_snowflake_connector
+
+        # Mock AWS class
+        mock_aws = Mock()
+        mock_aws.get_credentials.return_value = {
+            'region': 'us-east-1',
+            'credentials': {
+                'aws_access_key_id': 'test_access_key',
+                'aws_secret_access_key': 'test_secret_key',
+                'aws_session_token': 'test_token'
+            }
+        }
+
+        # Mock VaultApi to raise an exception
+        with patch.dict(os.environ, {'ENVIRONMENT': 'prod'}, clear=True), \
+             patch('src.db.sfHelper.config', mock_config), \
+             patch('src.auth.aws.AWSClass', return_value=mock_aws), \
+             patch('src.db.sfHelper.VaultApi') as mock_vault_class:
+            
+            mock_vault_instance = Mock()
+            mock_vault_instance.get_kv.side_effect = Exception("Vault error")
+            mock_vault_class.return_value = mock_vault_instance
+            
+            sf = Snowflake()
+            
+            # Should fall back to local credentials
+            mock_connect.assert_called_once()
+            call_kwargs = mock_connect.call_args[1]
+            assert call_kwargs['user'] == 'local_user'
+            assert call_kwargs['password'] == 'local_password'
+
     def test_init_snowflake_connection_error(self, mock_snowflake_connector, mock_config):
         """Test handling of Snowflake connection errors during init."""
         mock_connect, _, _ = mock_snowflake_connector
@@ -331,6 +364,35 @@ class TestStatusUpdates:
         assert 'CURRENT_TIMESTAMP()' in call_args
         assert 'SUBMISSION_ID = 123' in call_args
 
+    def test_sf_fetch_email(self, mock_sf_connection, mock_config):
+        """Test fetching email and file name."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.fetchone.return_value = ("test_file.pdf", "john.doe")
+        
+        file_name, email = sf_fetch_email(123)
+        
+        mock_cursor.execute.assert_called_once()
+        assert file_name == "test_file.pdf"
+        assert email == "john.doe@verisk.com"
+        
+        # Verify query components
+        call_args = mock_cursor.execute.call_args[0][0]
+        assert 'SELECT' in call_args
+        assert 'FILE_NAME' in call_args
+        assert 'SUBMITTED_BY' in call_args
+        assert 'QUESTIONNAIRE_SUBMISSIONS' in call_args
+        assert 'SUBMISSION_ID = 123' in call_args
+
+    def test_sf_fetch_email_no_result(self, mock_sf_connection, mock_config):
+        """Test fetching email when no result is found."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.fetchone.return_value = None
+        
+        file_name, email = sf_fetch_email(123)
+        
+        assert file_name is None
+        assert email is None
+
     def test_snowflake_error_handling(self, mock_snowflake_connector, mock_config):
         """Test error handling for Snowflake connector errors."""
         _, mock_conn, mock_cursor = mock_snowflake_connector
@@ -485,3 +547,29 @@ class TestStatusUpdates:
             assert result is None
             mock_cursor.execute.assert_called()
             mock_cursor.reset_mock()
+
+    def test_sf_fetch_email_snowflake_error(self, mock_sf_connection, mock_config):
+        """Test sf_fetch_email with Snowflake error."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.execute.side_effect = snowflake.connector.Error("Snowflake error")
+        
+        with patch('src.db.sfHelper.logger') as mock_logger:
+            file_name, email = sf_fetch_email(123)
+            
+            assert file_name is None
+            assert email is None
+            mock_logger.error.assert_called_once()
+            assert "Snowflake connection/query error" in mock_logger.error.call_args[0][0]
+
+    def test_sf_fetch_email_unexpected_error(self, mock_sf_connection, mock_config):
+        """Test sf_fetch_email with unexpected error."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.execute.side_effect = Exception("Unexpected error")
+        
+        with patch('src.db.sfHelper.logger') as mock_logger:
+            file_name, email = sf_fetch_email(123)
+            
+            assert file_name is None
+            assert email is None
+            mock_logger.error.assert_called_once()
+            assert "Unexpected error" in mock_logger.error.call_args[0][0]
