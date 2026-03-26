@@ -573,3 +573,39 @@ class TestStatusUpdates:
             assert email is None
             mock_logger.error.assert_called_once()
             assert "Unexpected error" in mock_logger.error.call_args[0][0]
+
+    def test_sf_fetch_email_cleanup_error_handling(self, mock_sf_connection, mock_config):
+        """Test sf_fetch_email handles errors during cursor/connection cleanup."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.fetchone.return_value = ("test_file.pdf", "john.doe")
+        
+        # Make cursor.close raise an exception
+        mock_cursor.close.side_effect = Exception("Close error")
+        
+        file_name, email = sf_fetch_email(123)
+        
+        # Should still return the result despite cleanup error
+        assert file_name == "test_file.pdf"
+        assert email == "john.doe@verisk.com"
+        
+        # Verify cleanup was attempted - cursor.close was called and raised
+        mock_cursor.close.assert_called_once()
+        # conn.close is not called because cursor.close() raised and was caught
+
+    def test_sf_fetch_email_conn_close_error_handling(self, mock_sf_connection, mock_config):
+        """Test sf_fetch_email handles errors during connection close."""
+        mock_conn, mock_cursor = mock_sf_connection
+        mock_cursor.fetchone.return_value = ("test_file.pdf", "john.doe")
+        
+        # Make conn.close raise an exception
+        mock_conn.close.side_effect = Exception("Conn close error")
+        
+        file_name, email = sf_fetch_email(123)
+        
+        # Should still return the result despite cleanup error
+        assert file_name == "test_file.pdf"
+        assert email == "john.doe@verisk.com"
+        
+        # Verify cleanup was attempted
+        mock_cursor.close.assert_called_once()
+        mock_conn.close.assert_called_once()
