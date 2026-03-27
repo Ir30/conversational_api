@@ -315,6 +315,8 @@ class Chains:
         
         # Return combined results in the same format as other document types
         return json.dumps({"questions": all_questions}, indent=2)
+    
+    
 
     async def _async_bedrock_converse(self, inferenceConfig, messages):
         loop = asyncio.get_event_loop()
