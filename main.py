@@ -58,7 +58,7 @@ app.add_middleware(
 #
 @app.get("/health")
 async def get_health():
-    return ResponseHandler.create_valid_response_with_body("Healthy")
+    return ResponseHandler.create_valid_response_with_body("Helathy end point")
 
 if __name__ == "__main__":
     uvicorn.run(app,host="localhost",port=8000)
