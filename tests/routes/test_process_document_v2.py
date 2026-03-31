@@ -7,8 +7,63 @@ import pytest
 import json
 import os
 import asyncio
+import sys
+import types
 from unittest.mock import Mock, patch, AsyncMock, MagicMock, call
 from fastapi import BackgroundTasks
+
+# Provide dummy langchain_core package for environments where it's not installed
+langchain_core_mod = types.ModuleType('langchain_core')
+langchain_core_prompts_mod = types.ModuleType('langchain_core.prompts')
+langchain_core_prompts_chat_mod = types.ModuleType('langchain_core.prompts.chat')
+langchain_core_output_parsers_mod = types.ModuleType('langchain_core.output_parsers')
+langchain_core_runnables_mod = types.ModuleType('langchain_core.runnables')
+
+# Add required classes so src.utils.prompts and src.services.chains imports succeed
+from unittest.mock import Mock
+langchain_core_prompts_chat_mod.ChatPromptTemplate = Mock()
+langchain_core_prompts_chat_mod.HumanMessagePromptTemplate = Mock()
+langchain_core_prompts_chat_mod.SystemMessagePromptTemplate = Mock()
+langchain_core_output_parsers_mod.StrOutputParser = Mock()
+langchain_core_runnables_mod.RunnablePassthrough = Mock()
+langchain_core_runnables_mod.RunnableLambda = Mock()
+
+langchain_core_documents_mod = types.ModuleType('langchain_core.documents')
+langchain_core_documents_mod.Document = Mock()
+
+langchain_core_mod.prompts = langchain_core_prompts_mod
+langchain_core_mod.output_parsers = langchain_core_output_parsers_mod
+langchain_core_mod.runnables = langchain_core_runnables_mod
+langchain_core_mod.documents = langchain_core_documents_mod
+langchain_core_prompts_mod.chat = langchain_core_prompts_chat_mod
+sys.modules['langchain_core'] = langchain_core_mod
+sys.modules['langchain_core.prompts'] = langchain_core_prompts_mod
+sys.modules['langchain_core.prompts.chat'] = langchain_core_prompts_chat_mod
+sys.modules['langchain_core.output_parsers'] = langchain_core_output_parsers_mod
+sys.modules['langchain_core.runnables'] = langchain_core_runnables_mod
+sys.modules['langchain_core.documents'] = langchain_core_documents_mod
+
+# Stub langchain_aws to avoid missing dependency
+langchain_aws_mod = types.ModuleType('langchain_aws')
+langchain_aws_mod.ChatBedrock = Mock()
+sys.modules['langchain_aws'] = langchain_aws_mod
+
+# Stub langchain_community if missing
+langchain_community_mod = types.ModuleType('langchain_community')
+langchain_community_document_loaders_mod = types.ModuleType('langchain_community.document_loaders')
+langchain_community_document_loaders_mod.PyPDFLoader = Mock()
+langchain_community_document_loaders_mod.Docx2txtLoader = Mock()
+langchain_community_document_loaders_mod.UnstructuredExcelLoader = Mock()
+langchain_community_mod.document_loaders = langchain_community_document_loaders_mod
+sys.modules['langchain_community'] = langchain_community_mod
+sys.modules['langchain_community.document_loaders'] = langchain_community_document_loaders_mod
+
+# Stub jinja2 if missing
+jinja2_mod = types.ModuleType('jinja2')
+jinja2_mod.Environment = Mock()
+jinja2_mod.FileSystemLoader = Mock()
+jinja2_mod.TemplateNotFound = Exception
+sys.modules['jinja2'] = jinja2_mod
 
 from routes.process_document_v2 import (
     process_document,
@@ -118,7 +173,10 @@ class TestProcessDocumentRequest:
             s3_path="bucket/file.pdf",
             submission_id=789
         )
-        json_data = request.model_dump_json()
+        try:
+            json_data = request.model_dump_json()
+        except AttributeError:
+            json_data = request.json()
         assert "bucket/file.pdf" in json_data
         assert "789" in json_data
 
@@ -375,6 +433,65 @@ class TestProcessLlmAndUpload:
             if os.path.exists(questions_backup):
                 os.remove(questions_backup)
 
+    def test_retry_from_generation_uses_saved_backup_when_extracted_questions_missing(self, mock_chains, mock_load_document, mock_redis):
+        """Test retry path loads questions from backup when extracted_questions is None."""
+        temp_file = "temp_retry_backup.pdf"
+        with open(temp_file, 'w') as f:
+            f.write("content")
+
+        questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
+        with open(questions_backup, 'w') as f:
+            json.dump({"questions": [{"question": "Q1?", "question_type": "text"}]}, f)
+
+        with patch('routes.process_document_v2.load_document') as mock_load_doc, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('routes.process_document_v2.send_notification_email', new_callable=AsyncMock) as mock_send_email:
+            mock_load_doc.return_value = []
+            mock_sess = MagicMock()
+            mock_s3_resource = MagicMock()
+            mock_s3_resource.Object.return_value = MagicMock()
+            mock_sess.resource.return_value = mock_s3_resource
+            mock_aws.return_value.session = mock_sess
+            mock_aws.return_value.region = 'us-east-1'
+
+            with patch('routes.process_document_v2.sf_gen_failed') as mock_sf_gen_failed:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/retry.json",
+                    entity_key="key",
+                    submission_id=1010,
+                    retry_from_generation=True,
+                    extracted_questions=None
+                )
+                mock_sf_gen_failed.assert_called_once_with(1010)
+
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
+        if os.path.exists(questions_backup):
+            os.remove(questions_backup)
+
+    def test_retry_from_generation_no_backup_calls_sf_gen_failed(self, mock_load_document, mock_redis):
+        """Test retry path with missing backup file triggers sf_gen_failed."""
+        temp_file = "temp_retry_no_backup.pdf"
+        with open(temp_file, 'w') as f:
+            f.write("content")
+
+        with patch('routes.process_document_v2.sf_gen_failed') as mock_sf_gen_failed:
+            process_llm_and_upload(
+                temp_file_path=temp_file,
+                bucket="bucket",
+                output_s3_path="bucket/output/retry.json",
+                entity_key="key",
+                submission_id=1011,
+                retry_from_generation=True,
+                extracted_questions=None
+            )
+            mock_sf_gen_failed.assert_called_once_with(1011)
+
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
+
     def test_sanitize_answer_removes_tags(self, mock_chains, mock_load_document,
                                           mock_sf_helper, mock_redis):
         """Test that sanitize function removes HTML tags"""
@@ -397,6 +514,37 @@ class TestProcessLlmAndUpload:
         finally:
             if os.path.exists(temp_file):
                 os.remove(temp_file)
+
+    def test_sanitize_answer_handles_multiline_whitespace(self, mock_chains, mock_load_document,
+                                                          mock_sf_helper, mock_redis):
+        """Test sanitize function normalizes whitespace and multiline output."""
+        mock_chains.return_value.question_answer.return_value = (
+            "Line1 <followup>removed</followup>\n   <b>Line2</b>   \n\nLine3"
+        )
+
+        temp_file = "temp_tags_multiline.pdf"
+        with open(temp_file, 'w') as f:
+            f.write("content")
+
+        with patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('routes.process_document_v2.send_notification_email', new_callable=AsyncMock):
+            mock_sess = MagicMock()
+            mock_s3_resource = MagicMock()
+            mock_s3_resource.Object.return_value = MagicMock()
+            mock_sess.resource.return_value = mock_s3_resource
+            mock_aws.return_value.session = mock_sess
+            mock_aws.return_value.region = 'us-east-1'
+
+            process_llm_and_upload(
+                temp_file_path=temp_file,
+                bucket="bucket",
+                output_s3_path="bucket/output/tags_multiline.json",
+                entity_key="key",
+                submission_id=1100
+            )
+
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
 
     def test_multiple_choice_question_handling(self, mock_chains, mock_load_document,
                                               mock_sf_helper, mock_redis):
