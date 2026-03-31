@@ -287,6 +287,7 @@ class TestStatusUpdates:
         mock_cursor.execute.assert_called_once()
         mock_conn.commit.assert_called_once()
         assert result == [("result",)]
+        
 
         # Verify query components rather than exact string
         call_args = mock_cursor.execute.call_args[0][0]
