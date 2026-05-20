@@ -199,8 +199,14 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 answer = f"Error generating answer: {str(e)}"
                 logger.error(f"Error generating answer for question '{question_text}': {e}")
                 # Don't fail the entire process for one question, continue with others
-                
+
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
+            answer_obj["answered"] = 0 if (
+                not isinstance(answer, str) or
+                not answer.strip() or
+                answer.strip().startswith("NEEDS_CLARIFICATION") or
+                answer.startswith("Error generating answer:")
+            ) else 1
             if question_label is not None:
                 answer_obj["question_label"] = question_label
             if choices:
