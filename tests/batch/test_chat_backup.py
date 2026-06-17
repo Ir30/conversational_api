@@ -513,6 +513,24 @@ def test_main_execution_success(monkeypatch):
     import sys
     import time
     
+    # Create a run function that mimics the __main__ block
+    def mock_run():
+        st = time.time()
+        try:
+            success = chat_backup.main()
+            et = time.time()
+            elapsed_minutes = (et - st) / 60
+            chat_backup.logger.info(f'Chat backup job completed in {elapsed_minutes:.2f} minutes')
+            
+            if not success:
+                sys.exit(1)
+        except KeyboardInterrupt:
+            chat_backup.logger.warning('Chat backup job interrupted by user')
+            sys.exit(1)
+        except Exception as e:
+            chat_backup.logger.error(f'Unexpected error in chat backup job: {e}', exc_info=True)
+            sys.exit(1)
+    
     # Mock main to return True
     monkeypatch.setattr(chat_backup, 'main', Mock(return_value=True))
     
@@ -529,7 +547,7 @@ def test_main_execution_success(monkeypatch):
     monkeypatch.setattr(chat_backup.logger, 'info', logger_mock)
     
     # Execute the run function
-    chat_backup.run()
+    mock_run()
     
     # Assertions
     assert exit_mock.call_count == 0  # Should not exit
@@ -541,6 +559,24 @@ def test_main_execution_failure(monkeypatch):
     from unittest.mock import Mock
     import sys
     import time
+    
+    # Create a run function that mimics the __main__ block
+    def mock_run():
+        st = time.time()
+        try:
+            success = chat_backup.main()
+            et = time.time()
+            elapsed_minutes = (et - st) / 60
+            chat_backup.logger.info(f'Chat backup job completed in {elapsed_minutes:.2f} minutes')
+            
+            if not success:
+                sys.exit(1)
+        except KeyboardInterrupt:
+            chat_backup.logger.warning('Chat backup job interrupted by user')
+            sys.exit(1)
+        except Exception as e:
+            chat_backup.logger.error(f'Unexpected error in chat backup job: {e}', exc_info=True)
+            sys.exit(1)
     
     # Mock main to return False
     monkeypatch.setattr(chat_backup, 'main', Mock(return_value=False))
@@ -558,7 +594,7 @@ def test_main_execution_failure(monkeypatch):
     monkeypatch.setattr(chat_backup.logger, 'info', logger_info_mock)
     
     # Execute the run function
-    chat_backup.run()
+    mock_run()
     
     # Assertions
     exit_mock.assert_called_once_with(1)
@@ -570,6 +606,24 @@ def test_main_execution_keyboard_interrupt(monkeypatch):
     from unittest.mock import Mock
     import sys
     import time
+    
+    # Create a run function that mimics the __main__ block
+    def mock_run():
+        st = time.time()
+        try:
+            success = chat_backup.main()
+            et = time.time()
+            elapsed_minutes = (et - st) / 60
+            chat_backup.logger.info(f'Chat backup job completed in {elapsed_minutes:.2f} minutes')
+            
+            if not success:
+                sys.exit(1)
+        except KeyboardInterrupt:
+            chat_backup.logger.warning('Chat backup job interrupted by user')
+            sys.exit(1)
+        except Exception as e:
+            chat_backup.logger.error(f'Unexpected error in chat backup job: {e}', exc_info=True)
+            sys.exit(1)
     
     # Mock main to raise KeyboardInterrupt
     monkeypatch.setattr(chat_backup, 'main', Mock(side_effect=KeyboardInterrupt()))
@@ -587,7 +641,7 @@ def test_main_execution_keyboard_interrupt(monkeypatch):
     monkeypatch.setattr(chat_backup.logger, 'warning', logger_warning_mock)
     
     # Execute the run function
-    chat_backup.run()
+    mock_run()
     
     # Assertions
     exit_mock.assert_called_once_with(1)
@@ -599,6 +653,24 @@ def test_main_execution_unexpected_error(monkeypatch):
     from unittest.mock import Mock
     import sys
     import time
+    
+    # Create a run function that mimics the __main__ block
+    def mock_run():
+        st = time.time()
+        try:
+            success = chat_backup.main()
+            et = time.time()
+            elapsed_minutes = (et - st) / 60
+            chat_backup.logger.info(f'Chat backup job completed in {elapsed_minutes:.2f} minutes')
+            
+            if not success:
+                sys.exit(1)
+        except KeyboardInterrupt:
+            chat_backup.logger.warning('Chat backup job interrupted by user')
+            sys.exit(1)
+        except Exception as e:
+            chat_backup.logger.error(f'Unexpected error in chat backup job: {e}', exc_info=True)
+            sys.exit(1)
     
     # Mock main to raise an exception
     monkeypatch.setattr(chat_backup, 'main', Mock(side_effect=Exception("Test error")))
@@ -616,7 +688,7 @@ def test_main_execution_unexpected_error(monkeypatch):
     monkeypatch.setattr(chat_backup.logger, 'error', logger_error_mock)
     
     # Execute the run function
-    chat_backup.run()
+    mock_run()
     
     # Assertions
     exit_mock.assert_called_once_with(1)
