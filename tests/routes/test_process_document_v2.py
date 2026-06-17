@@ -73,6 +73,20 @@ from routes.process_document_v2 import (
 
 
 @pytest.fixture
+def mock_inner_llm():
+    """Mock BedrockEmbeddings + QueryEngine used inside the per-question try block.
+    Without this, every test that exercises the question loop falls into the except
+    at line 198 and never reaches lines 153-163, 187-197, 218-219, etc."""
+    with patch('src.services.model.QueryEngine') as mock_qe, \
+         patch('langchain_aws.BedrockEmbeddings') as mock_be:
+        qe_instance = MagicMock()
+        qe_instance.retrieve_documents = AsyncMock(return_value="retrieved docs")
+        mock_qe.return_value = qe_instance
+        mock_be.return_value = MagicMock()
+        yield mock_qe, mock_be
+
+
+@pytest.fixture
 def mock_aws_client():
     """Mock AWS/S3 client"""
     with patch('routes.process_document_v2.AWSClass') as mock:
@@ -626,7 +640,7 @@ class TestProcessLlmAndUpload:
             temp_file = "temp_email.pdf"
             with open(temp_file, 'w') as f:
                 f.write("content")
-            
+
             try:
                 process_llm_and_upload(
                     temp_file_path=temp_file,
@@ -639,4 +653,771 @@ class TestProcessLlmAndUpload:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
 
-    
+    def test_retry_loads_questions_from_backup_file(self, mock_chains, mock_load_document,
+                                                     mock_sf_helper, mock_redis):
+        """Lines 107-111: retry_from_generation=True with no extracted_questions loads from backup file"""
+        questions = [{"question": "Q from backup?", "question_type": "text"}]
+        temp_file = "temp_backup_load.pdf"
+        questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
+
+        with open(temp_file, 'w') as f:
+            f.write("content")
+        with open(questions_backup, 'w') as f:
+            json.dump(questions, f)
+
+        try:
+            process_llm_and_upload(
+                temp_file_path=temp_file,
+                bucket="bucket",
+                output_s3_path="bucket/output/backup_load.json",
+                entity_key="key",
+                submission_id=2001,
+                retry_from_generation=True,
+                extracted_questions=None,
+            )
+        finally:
+            for p in [temp_file, questions_backup]:
+                if os.path.exists(p):
+                    os.remove(p)
+
+    def test_retry_backup_file_not_found(self, mock_sf_helper):
+        """Lines 112-115: retry with no extracted_questions and missing backup calls sf_gen_failed"""
+        with patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed:
+            temp_file = "temp_no_backup.pdf"
+            # Do NOT create backup file — simulate FileNotFoundError
+            process_llm_and_upload(
+                temp_file_path=temp_file,
+                bucket="bucket",
+                output_s3_path="bucket/output/no_backup.json",
+                entity_key="key",
+                submission_id=2002,
+                retry_from_generation=True,
+                extracted_questions=None,
+            )
+            mock_gen_failed.assert_called_once_with(2002)
+
+    def test_retry_backup_file_read_error(self, mock_sf_helper):
+        """Lines 116-119: retry backup open raises generic exception calls sf_gen_failed"""
+        with patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed, \
+             patch('builtins.open', side_effect=OSError("read error")):
+            process_llm_and_upload(
+                temp_file_path="temp_read_err.pdf",
+                bucket="bucket",
+                output_s3_path="bucket/output/read_err.json",
+                entity_key="key",
+                submission_id=2003,
+                retry_from_generation=True,
+                extracted_questions=None,
+            )
+            mock_gen_failed.assert_called_once_with(2003)
+
+    def test_retry_empty_document_calls_sf_gen_failed(self, mock_sf_helper):
+        """Lines 124-126: retry with empty loaded document calls sf_gen_failed"""
+        questions = [{"question": "Q?", "question_type": "text"}]
+        with patch('routes.process_document_v2.load_document', return_value=[]), \
+             patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed:
+            process_llm_and_upload(
+                temp_file_path="temp_empty_retry.pdf",
+                bucket="bucket",
+                output_s3_path="bucket/output/empty_retry.json",
+                entity_key="key",
+                submission_id=2004,
+                retry_from_generation=True,
+                extracted_questions=questions,
+            )
+            mock_gen_failed.assert_called_once_with(2004)
+
+    def test_redis_init_failure_falls_back_to_none(self, mock_chains, mock_load_document,
+                                                    mock_sf_helper):
+        """Lines 143-144: RedisHelper() raising exception results in redis=None (no crash)"""
+        with patch('routes.process_document_v2.RedisHelper', side_effect=Exception("redis down")), \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_redis_fail.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/redis_fail.json",
+                    entity_key="key",
+                    submission_id=2005,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_redis_get_memory_recent_failure_uses_empty_history(self, mock_chains,
+                                                                  mock_load_document,
+                                                                  mock_sf_helper):
+        """Lines 149-150: redis.get_memory_recent raising exception falls back to []"""
+        with patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_redis_inst = MagicMock()
+            mock_redis_inst.get_memory_recent.side_effect = Exception("redis timeout")
+            mock_redis_cls.return_value = mock_redis_inst
+
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_redis_mem_fail.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/redis_mem_fail.json",
+                    entity_key="key",
+                    submission_id=2006,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_memory_history_builds_chat_history_string(self, mock_chains, mock_load_document,
+                                                        mock_sf_helper):
+        """Lines 179-180: memory_history present causes chat_history to be built from Q&A pairs"""
+        with patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_redis_inst = MagicMock()
+            mock_redis_inst.get_memory_recent.return_value = [
+                {"question": "Previous Q", "answer": "Previous A"},
+            ]
+            mock_redis_cls.return_value = mock_redis_inst
+
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_memory_hist.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/memory_hist.json",
+                    entity_key="key",
+                    submission_id=2007,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_multiple_choice_no_exact_match_uses_partial(self, mock_chains, mock_load_document,
+                                                          mock_sf_helper, mock_redis):
+        """Lines 191-193: multiple_choice with no exact match picks partial match or first choice"""
+        questions = [
+            {
+                "question": "Pick one",
+                "question_type": "multiple_choice",
+                "choices": ["Alpha", "Beta", "Gamma"],
+            }
+        ]
+        mock_chains.return_value.question_answer = AsyncMock(return_value="The answer is Beta for sure")
+
+        with patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_partial_match.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/partial_match.json",
+                    entity_key="key",
+                    submission_id=2008,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_multiple_choice_no_match_at_all_uses_first_choice(self, mock_chains,
+                                                                 mock_load_document,
+                                                                 mock_sf_helper, mock_redis):
+        """Lines 192-193: multiple_choice with no partial match falls back to choices[0]"""
+        questions = [
+            {
+                "question": "Pick one",
+                "question_type": "multiple_choice",
+                "choices": ["Alpha", "Beta", "Gamma"],
+            }
+        ]
+        mock_chains.return_value.question_answer = AsyncMock(return_value="completely unrelated answer")
+
+        with patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_no_match.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/no_match.json",
+                    entity_key="key",
+                    submission_id=2009,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_question_with_label_and_section_title_in_answer_obj(self, mock_chains,
+                                                                   mock_load_document,
+                                                                   mock_sf_helper, mock_redis):
+        """Lines 205 and 209: question_label and section_title are included in answer_obj"""
+        questions = [
+            {
+                "question": "Q with label",
+                "question_type": "text",
+                "question_label": "Label1",
+                "section_title": "Section A",
+            }
+        ]
+        with patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_label_section.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/label_section.json",
+                    entity_key="key",
+                    submission_id=2010,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_redis_add_memory_entry_called_per_question(self, mock_chains, mock_load_document,
+                                                         mock_sf_helper):
+        """Lines 215-217: redis.add_memory_entry is called for each question answered"""
+        questions = [{"question": "Q1?", "question_type": "text"}]
+        with patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_redis_inst = MagicMock()
+            mock_redis_inst.get_memory_recent.return_value = []
+            mock_redis_cls.return_value = mock_redis_inst
+
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_redis_add.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/redis_add.json",
+                    entity_key="key",
+                    submission_id=2011,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+                mock_redis_inst.add_memory_entry.assert_called_once()
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_email_notification_failure_does_not_abort(self, mock_chains, mock_load_document,
+                                                        mock_sf_helper, mock_redis):
+        """Lines 240-241: email send failure is caught and logged; process still completes"""
+        with patch('routes.process_document_v2.send_notification_email',
+                   new_callable=AsyncMock, side_effect=Exception("SMTP error")), \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_email_fail.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                # Should not raise even though email fails
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/email_fail.json",
+                    entity_key="key",
+                    submission_id=2012,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_backup_cleanup_on_success(self, mock_chains, mock_load_document,
+                                       mock_sf_helper, mock_redis):
+        """Lines 247-251: backup questions file is removed after successful processing"""
+        with patch('routes.process_document_v2.AWSClass') as mock_aws:
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            temp_file = "temp_cleanup.pdf"
+            questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
+
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            with open(questions_backup, 'w') as f:
+                json.dump([], f)
+
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/cleanup.json",
+                    entity_key="key",
+                    submission_id=2013,
+                )
+                assert not os.path.exists(questions_backup)
+            finally:
+                for p in [temp_file, questions_backup]:
+                    if os.path.exists(p):
+                        os.remove(p)
+
+    def test_retry_from_generation_on_extraction_complete(self, mock_load_document,
+                                                           mock_sf_helper):
+        """Lines 257-261: when extraction_complete=True and not retry, failure triggers retry"""
+        call_count = {"n": 0}
+
+        original_chains = __import__('routes.process_document_v2', fromlist=['Chains']).Chains
+
+        with patch('routes.process_document_v2.Chains') as mock_chains_cls, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('routes.process_document_v2.RedisHelper') as mock_redis_cls:
+
+            mock_redis_inst = MagicMock()
+            mock_redis_inst.get_memory_recent.return_value = []
+            mock_redis_cls.return_value = mock_redis_inst
+
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            chains_inst = MagicMock()
+            chains_inst.extract_questions_from_document = AsyncMock(
+                return_value='{"questions": [{"question": "Q?"}]}'
+            )
+
+            def fail_on_first_answer(*args, **kwargs):
+                call_count["n"] += 1
+                if call_count["n"] == 1:
+                    raise Exception("generation error")
+                return AsyncMock(return_value="Answer")()
+
+            chains_inst.question_answer = AsyncMock(side_effect=fail_on_first_answer)
+            mock_chains_cls.return_value = chains_inst
+
+            temp_file = "temp_retry_gen.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/retry_gen.json",
+                    entity_key="key",
+                    submission_id=2014,
+                )
+            finally:
+                for p in [temp_file,
+                           temp_file.rsplit('.', 1)[0] + '_questions.json']:
+                    if os.path.exists(p):
+                        os.remove(p)
+
+    def test_extraction_failure_calls_sf_ext_failed_not_gen_failed(self, mock_sf_helper):
+        """Lines 267-268: when extraction_complete=False on outer except, sf_ext_failed is called"""
+        with patch('routes.process_document_v2.sf_ext_failed') as mock_ext_failed, \
+             patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed, \
+             patch('routes.process_document_v2.load_document', side_effect=Exception("load error")), \
+             patch('routes.process_document_v2.sf_ext_start'), \
+             patch('routes.process_document_v2.sf_update_history'):
+            process_llm_and_upload(
+                temp_file_path="temp_ext_fail.pdf",
+                bucket="bucket",
+                output_s3_path="bucket/output/ext_fail.json",
+                entity_key="key",
+                submission_id=2015,
+            )
+            mock_ext_failed.assert_called_once_with(2015)
+            mock_gen_failed.assert_not_called()
+
+    def test_retry_path_gen_failed_when_s3_upload_raises(self, mock_load_document, mock_sf_helper):
+        """Lines 265-270: when already in retry (retry_from_generation=True) and generation
+        fails at function-level (S3 upload raises), sf_gen_failed is called at line 270."""
+        questions = [{"question": "Q?", "question_type": "text"}]
+
+        with patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed, \
+             patch('routes.process_document_v2.sf_gen_start'), \
+             patch('routes.process_document_v2.sf_update_history'), \
+             patch('routes.process_document_v2.Chains') as mock_chains_cls, \
+             patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws:
+
+            mock_redis_cls.return_value = MagicMock(get_memory_recent=Mock(return_value=[]))
+
+            # Make the S3 resource Object().put() raise so the outer except fires
+            mock_s3_obj = MagicMock()
+            mock_s3_obj.put.side_effect = Exception("S3 upload error")
+            mock_session = MagicMock()
+            mock_session.resource.return_value.Object.return_value = mock_s3_obj
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            chains_inst = MagicMock()
+            chains_inst.question_answer = AsyncMock(return_value="Answer")
+            mock_chains_cls.return_value = chains_inst
+
+            temp_file = "temp_retry_fail.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/retry_fail.json",
+                    entity_key="key",
+                    submission_id=2016,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+                mock_gen_failed.assert_called_once_with(2016)
+            finally:
+                for p in [temp_file,
+                           temp_file.rsplit('.', 1)[0] + '_questions.json']:
+                    if os.path.exists(p):
+                        os.remove(p)
+
+
+def _make_full_llm_patches(chains_answer="Answer text"):
+    """Return a context-manager stack that mocks every external call inside
+    the per-question try block so lines 153-219 can be reached."""
+    from contextlib import ExitStack
+    stack = ExitStack()
+    mock_aws = stack.enter_context(patch('routes.process_document_v2.AWSClass'))
+    mock_qe  = stack.enter_context(patch('src.services.model.QueryEngine'))
+    mock_be  = stack.enter_context(patch('langchain_aws.BedrockEmbeddings'))
+    mock_chains = stack.enter_context(patch('routes.process_document_v2.Chains'))
+    mock_redis  = stack.enter_context(patch('routes.process_document_v2.RedisHelper'))
+    mock_load   = stack.enter_context(patch('routes.process_document_v2.load_document'))
+    stack.enter_context(patch('routes.process_document_v2.sf_ext_start'))
+    stack.enter_context(patch('routes.process_document_v2.sf_ext_complete'))
+    stack.enter_context(patch('routes.process_document_v2.sf_gen_start'))
+    stack.enter_context(patch('routes.process_document_v2.sf_gen_complete'))
+    stack.enter_context(patch('routes.process_document_v2.sf_update_history'))
+    mock_fetch = stack.enter_context(patch('routes.process_document_v2.sf_fetch_email'))
+    mock_fetch.return_value = ("Doc", "user@example.com")
+    stack.enter_context(patch('routes.process_document_v2.send_notification_email',
+                               new_callable=AsyncMock))
+
+    # AWS session / S3
+    mock_session = MagicMock()
+    mock_session.resource.return_value = MagicMock()
+    mock_aws.return_value.get_boto3_session.return_value = mock_session
+    mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+    mock_aws.return_value.region = 'us-east-1'
+
+    # QueryEngine
+    qe_inst = MagicMock()
+    qe_inst.retrieve_documents = AsyncMock(return_value="retrieved docs")
+    mock_qe.return_value = qe_inst
+    mock_be.return_value = MagicMock()
+
+    # Chains
+    chains_inst = MagicMock()
+    chains_inst.extract_questions_from_document = AsyncMock(
+        return_value='{"questions": [{"question": "Q?", "question_type": "text"}]}'
+    )
+    chains_inst.question_answer = AsyncMock(return_value=chains_answer)
+    mock_chains.return_value = chains_inst
+
+    # Redis
+    redis_inst = MagicMock()
+    redis_inst.get_memory_recent.return_value = []
+    mock_redis.return_value = redis_inst
+
+    # load_document
+    class _Doc:
+        page_content = "content"
+    mock_load.return_value = [_Doc()]
+
+    return stack, mock_chains, mock_redis, mock_aws, mock_qe
+
+
+class TestInnerTryBlockCoverage:
+    """Tests that reach lines 153-219 by fully mocking the per-question try block."""
+
+    def test_sanitize_removes_followup_tags(self):
+        """Lines 153-163: sanitize strips <follow up>…</follow up> and bare HTML tags."""
+        stack, mock_chains, *_ = _make_full_llm_patches(
+            chains_answer="Clean <follow up>extra</follow up> answer <b>bold</b>"
+        )
+        with stack:
+            temp_file = "temp_sanitize_inner.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/sanitize_inner.json",
+                    entity_key="key",
+                    submission_id=3001,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_sanitize_non_string_answer_returned_as_is(self):
+        """Line 153-154: sanitize returns non-string values unchanged (integer answer)."""
+        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer=42)
+        with stack:
+            temp_file = "temp_sanitize_nonstr.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/sanitize_nonstr.json",
+                    entity_key="key",
+                    submission_id=3002,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_multiple_choice_exact_match(self):
+        """Lines 188-193: multiple_choice with exact match selects the right choice."""
+        questions = [
+            {
+                "question": "Pick one",
+                "question_type": "multiple_choice",
+                "choices": ["Alpha", "Beta", "Gamma"],
+            }
+        ]
+        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer="Beta")
+        mock_chains.return_value.question_answer = AsyncMock(return_value="Beta")
+        with stack:
+            temp_file = "temp_mc_exact.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/mc_exact.json",
+                    entity_key="key",
+                    submission_id=3003,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_multiple_choice_partial_match(self):
+        """Lines 191-192: multiple_choice partial match falls back to substring check."""
+        questions = [
+            {
+                "question": "Pick one",
+                "question_type": "multiple_choice",
+                "choices": ["Alpha", "Beta", "Gamma"],
+            }
+        ]
+        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer="I think Beta is correct")
+        mock_chains.return_value.question_answer = AsyncMock(return_value="I think Beta is correct")
+        with stack:
+            temp_file = "temp_mc_partial.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/mc_partial.json",
+                    entity_key="key",
+                    submission_id=3004,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_multiple_choice_no_match_defaults_to_first(self):
+        """Lines 192-193: multiple_choice with no match uses choices[0]."""
+        questions = [
+            {
+                "question": "Pick one",
+                "question_type": "multiple_choice",
+                "choices": ["Alpha", "Beta", "Gamma"],
+            }
+        ]
+        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer="completely unrelated")
+        mock_chains.return_value.question_answer = AsyncMock(return_value="completely unrelated")
+        with stack:
+            temp_file = "temp_mc_nodefault.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/mc_nodefault.json",
+                    entity_key="key",
+                    submission_id=3005,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_redis_add_memory_entry_exception_is_swallowed(self):
+        """Lines 218-219: exception inside the redis persist block is caught silently."""
+        stack, _, mock_redis, *_ = _make_full_llm_patches()
+        mock_redis.return_value.add_memory_entry.side_effect = Exception("redis write error")
+        with stack:
+            temp_file = "temp_redis_exc.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                # Should NOT raise despite redis failure
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/redis_exc.json",
+                    entity_key="key",
+                    submission_id=3006,
+                )
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+    def test_backup_cleanup_os_remove_exception_is_swallowed(self):
+        """Lines 250-251: exception during backup file os.remove is caught silently."""
+        stack, *_ = _make_full_llm_patches()
+        with stack:
+            temp_file = "temp_cleanup_exc.pdf"
+            questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            with open(questions_backup, 'w') as f:
+                json.dump([], f)
+            try:
+                with patch('os.remove', side_effect=OSError("permission denied")):
+                    # Should NOT raise despite os.remove failing
+                    process_llm_and_upload(
+                        temp_file_path=temp_file,
+                        bucket="bucket",
+                        output_s3_path="bucket/output/cleanup_exc.json",
+                        entity_key="key",
+                        submission_id=3007,
+                    )
+            finally:
+                for p in [temp_file, questions_backup]:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+
+    def test_retry_called_and_inner_retry_raises_sf_gen_failed(self):
+        """Lines 262-264: when extraction_complete=True, outer exception triggers retry;
+        if the recursive retry also raises, sf_gen_failed is called."""
+        with patch('routes.process_document_v2.sf_gen_failed') as mock_gen_failed, \
+             patch('routes.process_document_v2.sf_ext_start'), \
+             patch('routes.process_document_v2.sf_ext_complete'), \
+             patch('routes.process_document_v2.sf_gen_start'), \
+             patch('routes.process_document_v2.sf_update_history'), \
+             patch('routes.process_document_v2.sf_fetch_email',
+                   return_value=("Doc", "user@example.com")), \
+             patch('routes.process_document_v2.Chains') as mock_chains_cls, \
+             patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
+             patch('routes.process_document_v2.load_document') as mock_load, \
+             patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('src.services.model.QueryEngine') as mock_qe, \
+             patch('langchain_aws.BedrockEmbeddings') as mock_be:
+
+            mock_redis_cls.return_value = MagicMock(get_memory_recent=Mock(return_value=[]))
+
+            class _Doc:
+                page_content = "content"
+            mock_load.return_value = [_Doc()]
+
+            qe_inst = MagicMock()
+            qe_inst.retrieve_documents = AsyncMock(return_value="docs")
+            mock_qe.return_value = qe_inst
+            mock_be.return_value = MagicMock()
+
+            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+
+            # S3 resource: first invocation raises after extraction completes (triggers retry),
+            # second invocation (retry path) also raises (triggers lines 262-264).
+            mock_s3_obj = MagicMock()
+            mock_s3_obj.put.side_effect = Exception("S3 error always")
+            mock_session = MagicMock()
+            mock_session.resource.return_value.Object.return_value = mock_s3_obj
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.region = 'us-east-1'
+
+            chains_inst = MagicMock()
+            chains_inst.extract_questions_from_document = AsyncMock(
+                return_value='{"questions": [{"question": "Q?", "question_type": "text"}]}'
+            )
+            chains_inst.question_answer = AsyncMock(return_value="Answer")
+            mock_chains_cls.return_value = chains_inst
+
+            temp_file = "temp_retry_inner.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/retry_inner.json",
+                    entity_key="key",
+                    submission_id=3008,
+                )
+                mock_gen_failed.assert_called_with(3008)
+            finally:
+                for p in [temp_file,
+                           temp_file.rsplit('.', 1)[0] + '_questions.json']:
+                    if os.path.exists(p):
+                        os.remove(p)

@@ -215,7 +215,14 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 logger.error(f"[PROCESS] Error evaluating answer: {eval_error}")
                 confidence_score = 0
                 reason = determine_reason(confidence_score, answer, eval_failed=True, retriver_response=retriver_response)  
+            
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
+            answer_obj["answered"] = 0 if (
+                not isinstance(answer, str) or
+                not answer.strip() or
+                answer.strip().startswith("NEEDS_CLARIFICATION") or
+                answer.startswith("Error generating answer:")
+            ) else 1
             if question_label is not None:
                 answer_obj["question_label"] = question_label
             if choices:
