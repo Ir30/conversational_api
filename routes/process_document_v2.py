@@ -229,11 +229,12 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 answer_obj["choices"] = choices
             if section_title is not None:
                 answer_obj["section_title"] = section_title
-            # Only include confidence_score if < 80 (high confidence doesn't need confidence_score shown)
-            if confidence_score < 80:
-                answer_obj["confidence_score"] = confidence_score
+            # Always include confidence_score for all responses
+            answer_obj["confidence_score"] = confidence_score
             if reason is not None:
                 answer_obj["reason"] = reason
+            # Add dummy knowledge_base field (placeholder for future implementation)
+            answer_obj["knowledge_base"] = None
             
             # # Extract knowledge base sources from retrieved documents
             # knowledge_base_sources = extract_knowledge_base_sources(retriver_response)

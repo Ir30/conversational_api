@@ -14,17 +14,6 @@ logger = logging.getLogger(__name__)
 
 def _serialize_contexts(ret_contexts, max_total_length=5000):
     """
-    Convert retrieved context documents to a Python list string representation.
-    The evaluator API expects retrieval_context as a STRING representation of a Python list,
-    which it will parse using ast.literal_eval().
-    
-    Limits total context size to prevent 413 "Request Entity Too Large" errors.
-    
-    Args:
-        ret_contexts: List of Document objects or strings
-        max_total_length: Maximum total character length for all contexts (default: 5000)
-        
-    Returns:
         str: String representation of a list (e.g., "['context1', 'context2']")
     """
     if not ret_contexts:
@@ -63,53 +52,10 @@ def _serialize_contexts(ret_contexts, max_total_length=5000):
     return result
 
 
-# def extract_knowledge_base_sources(retriver_response):
-#     """
-#     Extract unique source document names from retrieved context documents.
-    
-#     Args:
-#         retriver_response: List of LangChain Document objects from OpenSearch
-        
-#     Returns:
-#         list: Unique list of source document names, or empty list if none found
-#     """
-#     try:
-#         if not retriver_response:
-#             return []
-        
-#         sources = set()
-        
-#         for doc in retriver_response:
-#             # Handle LangChain Document objects
-#             if hasattr(doc, 'metadata') and isinstance(doc.metadata, dict):
-#                 # Check for 'source' field in metadata (common in LangChain)
-#                 source = doc.metadata.get('source')
-#                 if source:
-#                     sources.add(source)
-                
-#                 # Also check for 'file_name' or 'document_name' if source not found
-#                 if not source:
-#                     source = doc.metadata.get('file_name') or doc.metadata.get('document_name')
-#                     if source:
-#                         sources.add(source)
-        
-#         result = sorted(list(sources))
-#         logger.debug(f"[EVAL] Extracted knowledge base sources: {result}")
-#         return result
-        
-#     except Exception as e:
-#         logger.error(f"[EVAL] Error extracting knowledge base sources: {e}")
-#         return []
-
 def eval_context_relevancy(query, ret_contexts):
     """
     Evaluate the relevancy of retrieved contexts to the query.
     
-    Args:
-        query (str): The user's query
-        ret_contexts (list): List of retrieved context documents
-        
-    Returns:
         float: Context relevancy score (0-1), or None if evaluation fails
     """
     try:
@@ -171,12 +117,6 @@ def eval_faithful_answer(query, ret_contexts, response):
     """
     Evaluate the faithfulness and relevancy of the LLM response.
     
-    Args:
-        query (str): The user's query
-        ret_contexts (list): List of retrieved context documents
-        response (str): The LLM-generated response
-        
-    Returns:
         tuple: (answer_relevancy_score, faithfulness_score), or (None, None) if evaluation fails
     """
     try:
@@ -244,12 +184,6 @@ def eval_faithful_answer(query, ret_contexts, response):
 def calculate_confidence_score(answer_relevancy_score, faithfulness_score=None):
     """
     Calculate confidence score based on answer relevancy and faithfulness.
-    
-    Args:
-        answer_relevancy_score: Score from evaluator API (0-10 scale)
-        faithfulness_score: List of individual faithfulness scores (0-10 each), or None
-        
-    Returns:
         int: Confidence score (0-100), or 0 if evaluation failed
     """
     try:
@@ -266,49 +200,14 @@ def calculate_confidence_score(answer_relevancy_score, faithfulness_score=None):
         else:
             answer_relevancy = float(answer_relevancy_score)
         
-        # # Default: if no faithfulness scores, use simple calculation
-        # if faithfulness_score is None or not faithfulness_score:
-        #     confidence = int(answer_relevancy * 10)
-        #     confidence = max(0, min(100, confidence))
-        #     logger.info(f"[EVAL] Converted answer_relevancy_score {answer_relevancy} to confidence_score: {confidence} (no faithfulness data)")
-        #     return confidence
+        avg_faith = sum(faithfulness_score) / len(faithfulness_score) if faithfulness_score else 0
         
-        # Simplified logic: answer relevancy (0-10) weighted with faithfulness average
-        if answer_relevancy < 5:
-            confidence = 0  # Answer doesn't address question
-            logger.info(f"[EVAL] Answer relevancy {answer_relevancy} < 5, confidence_score: 0")
-        else:
-            # Calculate average faithfulness score
-            avg_faith = sum(faithfulness_score) / len(faithfulness_score) if faithfulness_score else 0
-            
-            # Weight: 70% on relevancy, 30% on faithfulness
-            confidence = (answer_relevancy * 0.7 + avg_faith * 0.3) * 10
-            logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, avg_faith: {avg_faith:.2f}")
-        
-        # Ensure it's within bounds
+        # Weight: 70% on relevancy, 30% on faithfulness
+        confidence = (answer_relevancy * 0.7 + avg_faith * 0.3) * 10
+        logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, avg_faith: {avg_faith:.2f}")
         confidence = max(0, min(100, int(confidence)))
         logger.info(f"[EVAL] Final confidence_score: {confidence} (relevancy: {answer_relevancy})")
-        
-        # ========== COMMENTED OUT: support_ratio logic ==========
-        # else:
-        #     # Count how many contexts strongly support (score >= 6)
-        #     strong_support = sum(1 for s in faithfulness_score if s >= 6)
-        #     support_ratio = strong_support / len(faithfulness_score)
-        #     
-        #     logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, strong_support: {strong_support}/{len(faithfulness_score)}, ratio: {support_ratio:.2f}")
-        #     
-        #     # If good answer but weak support, cap at 70
-        #     if support_ratio < 0.3:
-        #         confidence = int(answer_relevancy * 7)
-        #         logger.debug(f"[EVAL] Low support ratio ({support_ratio:.2f}), applying 0.7x multiplier")
-        #     elif support_ratio < 0.6:
-        #         confidence = int(answer_relevancy * 8.5)
-        #         logger.debug(f"[EVAL] Medium support ratio ({support_ratio:.2f}), applying 0.85x multiplier")
-        #     else:
-        #         confidence = int(answer_relevancy * 10)
-        #         logger.debug(f"[EVAL] High support ratio ({support_ratio:.2f}), applying 1.0x multiplier")
-        # ====================================================================
-        
+           
         return confidence
         
     except Exception as e:
@@ -321,8 +220,6 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
                     weak_answer_relevancy_threshold=5):
     """
     Determine reason field based on confidence score and answer quality.
-
-    Args:
         confidence_score: Final confidence (0-100)
         answer: Generated answer text
         answer_relevancy_score: How well answer addresses question (0-10)
@@ -331,42 +228,55 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
         retriver_response: Retrieved documents (to check if KB empty)
         hallucination_support_threshold: Support ratio below which to flag hallucination (default: 0.2 = 20%)
         weak_answer_relevancy_threshold: Relevancy score below which answer is weak (default: 5 = 50%)
-        
-    Returns: str or None
         - None if confidence >= 80 (high confidence, no reason needed)
         - "Low Confidence" if 50 <= confidence < 80
-        - Specific reason if confidence < 50 (API Break, KB Not Found, Wrong Answer, Hallucination)
+        - Specific reason if confidence < 50:
+            1. "API Break" - Technical error during answer generation
+            2. "No Answer" - No relevant information found (empty/needs clarification)
+            3. "KB Not Found" - No documents retrieved from knowledge base
+            4. "Wrong Answer" - Poor answer relevancy (doesn't address question)
+            5. "Hallucination" - Good relevancy but poor KB support
     """
     try:
         # TIER 1: High confidence (>= 80) → no reason field
         if confidence_score >= 80:
             logger.info(f"[EVAL] High confidence score {confidence_score} >= 80, no reason needed")
-            return None
+            return "High Confidence"
+        
+        if 70 <= confidence_score <= 79:
+            logger.info(f"[EVAL] Reason: Medium Confidence (confidence {confidence_score} in 70-79 range)")
+            return "Medium Confidence"
         
         # TIER 2: Low confidence (50-80) → always "Low Confidence"
-        if 50 <= confidence_score < 80:
+        if 50 <= confidence_score <= 69:
             logger.info(f"[EVAL] Reason: Low Confidence (confidence {confidence_score} in 50-80 range)")
             return "Low Confidence"
         
         # TIER 3: Very low confidence (< 50) → determine specific reason
         if confidence_score < 50:
-            # Check API Break first: answer was not generated by convo API
-            if not answer or answer.startswith("Error"):
+            # 1. API Break: Technical error during answer generation
+            # Type-safe check for error message prefix
+            if isinstance(answer, str) and answer.startswith("Error generating answer:"):
                 logger.info("[EVAL] Reason: API Break (answer generation failed)")
                 return "API Break"
             
-            # Check KB availability
+            # 2. No Answer: Empty response or needs clarification
+            if (not answer or not answer.strip() or 
+                (isinstance(answer, str) and answer.strip().startswith("NEEDS_CLARIFICATION"))):
+                logger.info("[EVAL] Reason: No Answer (no relevant information found)")
+                return "No Answer"
+            
+            # 3. KB Not Found: No documents retrieved from knowledge base
             if not retriver_response or len(retriver_response) == 0:
                 logger.info("[EVAL] Reason: KB Not Found (no retrieved documents)")
                 return "KB Not Found"
             
-            # Check answer relevancy: does it address the question?
             if answer_relevancy_score is not None and answer_relevancy_score < weak_answer_relevancy_threshold:
                 logger.info(f"[EVAL] Reason: Wrong Answer (poor relevancy {answer_relevancy_score} < {weak_answer_relevancy_threshold})")
                 return "Wrong Answer"
             
             # Check for hallucination: good relevancy but poor KB support
-            if (answer_relevancy_score is not None and answer_relevancy_score >= 6 and 
+            if (answer_relevancy_score is not None and answer_relevancy_score >= 5 and 
                 faithfulness_score and len(faithfulness_score) > 0):
                 strong_support = sum(1 for s in faithfulness_score if s >= 6)
                 support_ratio = strong_support / len(faithfulness_score)
@@ -380,54 +290,3 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
         logger.error(f"[EVAL] Error determining reason: {e}", exc_info=True)
         return None
 
-
-# def extract_knowledge_base(retriver_response, index_name="general", submission_id=None):
-#     """
-#     Extract knowledge base identifier from retrieved documents.
-    
-#     Args:
-#         retriver_response: List of retrieved Document objects
-#         index_name: The OpenSearch index name where docs were retrieved from
-#         submission_id: Optional submission ID to get actual document name from context
-        
-#     Returns:
-#         str: Knowledge base identifier in format "index_name: [source1, source2, ...]"
-#     """
-#     try:
-#         sources = []
-        
-#         # Try to extract source from retrieved documents metadata
-#         if retriver_response and len(retriver_response) > 0:
-#             for doc in retriver_response:
-#                 if hasattr(doc, 'metadata') and isinstance(doc.metadata, dict):
-#                     # Look for source or document identifier in metadata
-#                     source = None
-                    
-#                     # Priority: 'document_name', 'source', then 'document', then 'file', then 'name'
-#                     if 'document_name' in doc.metadata and doc.metadata['document_name']:
-#                         source = doc.metadata['document_name']
-#                     elif 'source' in doc.metadata and doc.metadata['source']:
-#                         source = doc.metadata['source']
-#                     elif 'document' in doc.metadata and doc.metadata['document']:
-#                         source = doc.metadata['document']
-#                     elif 'file' in doc.metadata and doc.metadata['file']:
-#                         source = doc.metadata['file']
-#                     elif 'name' in doc.metadata and doc.metadata['name']:
-#                         source = doc.metadata['name']
-                    
-#                     if source and source not in sources:
-#                         sources.append(source)
-        
-#         # Build knowledge base string
-#         if sources:
-#             source_str = ", ".join(sources[:3])  # Limit to 3 sources for brevity
-#             kb = f"{index_name}: [{source_str}]"
-#         else:
-#             kb = index_name if index_name else "general"
-        
-#         logger.info(f"[EVAL] Knowledge base extracted: {kb}")
-#         return kb
-        
-#     except Exception as e:
-#         logger.error(f"[EVAL] Error extracting knowledge base: {e}")
-#         return "general"
