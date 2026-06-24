@@ -208,7 +208,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             # Check for non-answers first (skip evaluation for these cases)
             if (not isinstance(answer, str) or 
                 not answer.strip() or 
-                (isinstance(answer, str) and answer.strip().startswith("NEEDS_CLARIFICATION")) or
+                (isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer) or
                 answer.startswith("Error generating answer:")):
                 # Non-answer case: skip evaluation, set defaults
                 confidence_score = 0
@@ -232,7 +232,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             answer_obj["answered"] = 0 if (
                 not isinstance(answer, str) or
                 not answer.strip() or
-                answer.strip().startswith("NEEDS_CLARIFICATION") or
+                "NEEDS_CLARIFICATION" in answer or
                 answer.startswith("Error generating answer:")
             ) else 1
             if question_label is not None:

@@ -207,7 +207,7 @@ def calculate_confidence_score(answer_relevancy_score, faithfulness_score=None):
         logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, avg_faith: {avg_faith:.2f}")
         confidence = max(0, min(100, int(confidence)))
         logger.info(f"[EVAL] Final confidence_score: {confidence} (relevancy: {answer_relevancy})")
-           
+
         return confidence
         
     except Exception as e:
@@ -228,7 +228,7 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
         retriver_response: Retrieved documents (to check if KB empty)
         hallucination_support_threshold: Support ratio below which to flag hallucination (default: 0.2 = 20%)
         weak_answer_relevancy_threshold: Relevancy score below which answer is weak (default: 5 = 50%)
-        - None if confidence >= 80 (high confidence, no reason needed)
+        - None if confidence >= 80 (high confidence)
         - "Low Confidence" if 50 <= confidence < 80
         - Specific reason if confidence < 50:
             1. "API Break" - Technical error during answer generation
@@ -240,16 +240,16 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
     try:
         # TIER 1: High confidence (>= 80) → no reason field
         if confidence_score >= 80:
-            logger.info(f"[EVAL] High confidence score {confidence_score} >= 80, no reason needed")
+            logger.info(f"[EVAL] High confidence score {confidence_score} >= 80")
             return "High Confidence"
         
         if 70 <= confidence_score <= 79:
             logger.info(f"[EVAL] Reason: Medium Confidence (confidence {confidence_score} in 70-79 range)")
             return "Medium Confidence"
         
-        # TIER 2: Low confidence (50-80) → always "Low Confidence"
+        # TIER 2: Low confidence 
         if 50 <= confidence_score <= 69:
-            logger.info(f"[EVAL] Reason: Low Confidence (confidence {confidence_score} in 50-80 range)")
+            logger.info(f"[EVAL] Reason: Low Confidence (confidence {confidence_score} in 50-69 range)")
             return "Low Confidence"
         
         # TIER 3: Very low confidence (< 50) → determine specific reason
@@ -262,7 +262,7 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
             
             # 2. No Answer: Empty response or needs clarification
             if (not answer or not answer.strip() or 
-                (isinstance(answer, str) and answer.strip().startswith("NEEDS_CLARIFICATION"))):
+                (isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer)):
                 logger.info("[EVAL] Reason: No Answer (no relevant information found)")
                 return "No Answer"
             
