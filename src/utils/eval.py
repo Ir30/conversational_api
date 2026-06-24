@@ -1,0 +1,292 @@
+import json
+import requests
+import ast
+import os
+import traceback
+import logging
+from statistics import mean
+
+import src.config.config as config
+from src.auth.token_generator import GenerateToken
+
+logger = logging.getLogger(__name__)
+
+
+def _serialize_contexts(ret_contexts, max_total_length=5000):
+    """
+        str: String representation of a list (e.g., "['context1', 'context2']")
+    """
+    if not ret_contexts:
+        return "[]"
+    
+    contexts = []
+    total_length = 0
+    
+    for context in ret_contexts:
+        # Handle LangChain Document objects
+        if hasattr(context, 'page_content'):
+            text = context.page_content
+        # Handle dict objects with page_content key
+        elif isinstance(context, dict) and 'page_content' in context:
+            text = context['page_content']
+        # Handle string objects
+        elif isinstance(context, str):
+            text = context
+        else:
+            # Fallback: convert to string
+            text = str(context)
+        
+        # Stop adding contexts if we've exceeded the limit
+        if total_length + len(text) > max_total_length:
+            logger.warning(f"[EVAL] Context size limit ({max_total_length}) reached. Truncating remaining contexts. "
+                          f"Current size: {total_length} chars, next context: {len(text)} chars")
+            break
+        
+        contexts.append(text)
+        total_length += len(text)
+    
+    # Return as string representation of Python list
+    # This allows ast.literal_eval() to parse it on the backend
+    result = str(contexts)
+    logger.debug(f"[EVAL] Serialized contexts: {len(contexts)} documents, {len(result)} chars total")
+    return result
+
+
+def eval_context_relevancy(query, ret_contexts):
+    """
+    Evaluate the relevancy of retrieved contexts to the query.
+    
+        float: Context relevancy score (0-1), or None if evaluation fails
+    """
+    try:
+        logger.info(f"[EVAL] Starting context relevancy evaluation")
+        
+        # Properly serialize contexts using helper function
+        serialized_contexts = _serialize_contexts(ret_contexts)
+        
+        req_obj = {
+            "query": query,
+            "retrieval_context": serialized_contexts
+        }
+        
+        # Generate access token
+        generate_token = GenerateToken()
+        access_token = generate_token.get_app_access_token(
+            config.eval_app_id,
+            config.eval_vault_path
+        )
+        logger.info(f"[EVAL] Token obtained successfully for context relevancy evaluation")
+        
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json"
+        }
+        
+        # Call evaluator API endpoint
+        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_context"
+        logger.info(f"[EVAL] Calling evaluator API: {url}")
+        
+        response = requests.post(
+            url,
+            headers=headers,
+            json=req_obj,
+            verify=os.environ.get("SSL_CERT_FILE", False),
+            timeout=30
+        )
+        
+        if response.status_code != 200:
+            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            return None
+        
+        logger.info(f"[EVAL] Evaluator API response: {response.text}")
+        result = ast.literal_eval(response.text)
+        
+        metric_values = result.get("context_relevancy", {}).get("score")
+        logger.info(f"[EVAL] Context relevancy score: {metric_values}")
+        
+        return metric_values
+        
+    except Exception as e:
+        logger.error(f"[EVAL] ERROR in eval_context_relevancy: {str(e)}", exc_info=True)
+        traceback.print_exc()
+        logger.error(f"[EVAL] Returning None due to exception in context relevancy")
+        return None
+
+
+def eval_faithful_answer(query, ret_contexts, response):
+    """
+    Evaluate the faithfulness and relevancy of the LLM response.
+    
+        tuple: (answer_relevancy_score, faithfulness_score), or (None, None) if evaluation fails
+    """
+    try:
+        logger.info(f"[EVAL] Starting faithful answer evaluation")
+        
+        # Properly serialize contexts using helper function
+        serialized_contexts = _serialize_contexts(ret_contexts)
+        
+        req_obj = {
+            "query": query,
+            "retrieval_context": serialized_contexts,
+            "llm_output": response
+        }
+        
+        # Log payload size for debugging
+        payload_size = len(json.dumps(req_obj))
+        logger.info(f"[EVAL] Payload size: {payload_size} bytes")
+        
+        # Generate access token
+        generate_token = GenerateToken()
+        access_token = generate_token.get_app_access_token(
+            config.eval_app_id,
+            config.eval_vault_path
+        )
+        logger.info(f"[EVAL] Token obtained successfully for faithful answer evaluation")
+        
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json"
+        }
+        
+        # Call evaluator API endpoint
+        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_faithful_answer_score"
+        logger.info(f"[EVAL] Calling evaluator API: {url}")
+        
+        response = requests.post(
+            url,
+            headers=headers,
+            json=req_obj,
+            verify=os.environ.get("SSL_CERT_FILE", False),
+            timeout=30
+        )
+        
+        if response.status_code != 200:
+            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            return None, None
+        
+        logger.info(f"[EVAL] Evaluator API response: {response.text}")
+        result = ast.literal_eval(response.text)
+        
+        answer_relevancy_score = result.get("answer_relevancy", {}).get("score")
+        faithfulness_score = result.get("faithfulness", {}).get("score")
+        
+        logger.info(f"[EVAL] Answer relevancy score: {answer_relevancy_score}, Faithfulness score: {faithfulness_score}")
+        
+        return answer_relevancy_score, faithfulness_score
+        
+    except Exception as e:
+        logger.error(f"[EVAL] ERROR in eval_faithful_answer: {str(e)}", exc_info=True)
+        traceback.print_exc()
+        logger.error(f"[EVAL] Returning None values due to exception in faithful answer evaluation")
+        return None, None
+
+
+def calculate_confidence_score(answer_relevancy_score, faithfulness_score=None):
+    """
+    Calculate confidence score based on answer relevancy and faithfulness.
+        int: Confidence score (0-100), or 0 if evaluation failed
+    """
+    try:
+        if answer_relevancy_score is None:
+            logger.warning("[EVAL] answer_relevancy_score is None, returning confidence_score: 0")
+            return 0
+        
+        # Handle list of scores - take the first element if list
+        if isinstance(answer_relevancy_score, (list, tuple)):
+            if len(answer_relevancy_score) == 0:
+                logger.warning("[EVAL] answer_relevancy_score is empty list, returning confidence_score: 0")
+                return 0
+            answer_relevancy = float(answer_relevancy_score[0])
+        else:
+            answer_relevancy = float(answer_relevancy_score)
+        
+        avg_faith = sum(faithfulness_score) / len(faithfulness_score) if faithfulness_score else 0
+        
+        # Weight: 70% on relevancy, 30% on faithfulness
+        confidence = (answer_relevancy * 0.7 + avg_faith * 0.3) * 10
+        logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, avg_faith: {avg_faith:.2f}")
+        confidence = max(0, min(100, int(confidence)))
+        logger.info(f"[EVAL] Final confidence_score: {confidence} (relevancy: {answer_relevancy})")
+
+        return confidence
+        
+    except Exception as e:
+        logger.error(f"[EVAL] Error calculating confidence score: {e}")
+        return 0
+    
+def determine_reason(confidence_score, answer, answer_relevancy_score=None, 
+                    faithfulness_score=None, eval_failed=False, retriver_response=None,
+                    hallucination_support_threshold=0.2,
+                    weak_answer_relevancy_threshold=5):
+    """
+    Determine reason field based on confidence score and answer quality.
+        confidence_score: Final confidence (0-100)
+        answer: Generated answer text
+        answer_relevancy_score: How well answer addresses question (0-10)
+        faithfulness_score: List of context support scores (0-10 each)
+        eval_failed: Whether convo API failed to generate answer
+        retriver_response: Retrieved documents (to check if KB empty)
+        hallucination_support_threshold: Support ratio below which to flag hallucination (default: 0.2 = 20%)
+        weak_answer_relevancy_threshold: Relevancy score below which answer is weak (default: 5 = 50%)
+        - None if confidence >= 80 (high confidence)
+        - "Low Confidence" if 50 <= confidence < 80
+        - Specific reason if confidence < 50:
+            1. "API Break" - Technical error during answer generation
+            2. "No Answer" - No relevant information found (empty/needs clarification)
+            3. "KB Not Found" - No documents retrieved from knowledge base
+            4. "Wrong Answer" - Poor answer relevancy (doesn't address question)
+            5. "Hallucination" - Good relevancy but poor KB support
+    """
+    try:
+        # TIER 1: High confidence (>= 80) → no reason field
+        if confidence_score >= 80:
+            logger.info(f"[EVAL] High confidence score {confidence_score} >= 80")
+            return "High Confidence"
+        
+        if 70 <= confidence_score <= 79:
+            logger.info(f"[EVAL] Reason: Medium Confidence (confidence {confidence_score} in 70-79 range)")
+            return "Medium Confidence"
+        
+        # TIER 2: Low confidence 
+        if 50 <= confidence_score <= 69:
+            logger.info(f"[EVAL] Reason: Low Confidence (confidence {confidence_score} in 50-69 range)")
+            return "Low Confidence"
+        
+        # TIER 3: Very low confidence (< 50) → determine specific reason
+        if confidence_score < 50:
+            # 1. API Break: Technical error during answer generation
+            # Type-safe check for error message prefix
+            if isinstance(answer, str) and answer.startswith("Error generating answer:"):
+                logger.info("[EVAL] Reason: API Break (answer generation failed)")
+                return "API Break"
+            
+            # 2. No Answer: Empty response or needs clarification
+            if (not answer or not answer.strip() or 
+                (isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer)):
+                logger.info("[EVAL] Reason: No Answer (no relevant information found)")
+                return "No Answer"
+            
+            # 3. KB Not Found: No documents retrieved from knowledge base
+            if not retriver_response or len(retriver_response) == 0:
+                logger.info("[EVAL] Reason: KB Not Found (no retrieved documents)")
+                return "KB Not Found"
+            
+            if answer_relevancy_score is not None and answer_relevancy_score < weak_answer_relevancy_threshold:
+                logger.info(f"[EVAL] Reason: Wrong Answer (poor relevancy {answer_relevancy_score} < {weak_answer_relevancy_threshold})")
+                return "Wrong Answer"
+            
+            # Check for hallucination: good relevancy but poor KB support
+            if (answer_relevancy_score is not None and answer_relevancy_score >= 5 and 
+                faithfulness_score and len(faithfulness_score) > 0):
+                strong_support = sum(1 for s in faithfulness_score if s >= 6)
+                support_ratio = strong_support / len(faithfulness_score)
+                if support_ratio < hallucination_support_threshold:
+                    logger.info(f"[EVAL] Reason: Hallucination (high relevancy {answer_relevancy_score} but low support ratio {support_ratio:.2f})")
+                    return "Hallucination"
+        
+        return None
+        
+    except Exception as e:
+        logger.error(f"[EVAL] Error determining reason: {e}", exc_info=True)
+        return None
+

@@ -13,6 +13,7 @@ from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
 from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
 from src.services.email_notification import send_notification_email
+from src.utils.eval import eval_faithful_answer, calculate_confidence_score, determine_reason
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -199,14 +200,59 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 answer = f"Error generating answer: {str(e)}"
                 logger.error(f"Error generating answer for question '{question_text}': {e}")
                 # Don't fail the entire process for one question, continue with others
-                
+            
+            # Evaluate the answer and calculate confidence score
+            confidence_score = 0
+            reason = None
+            
+            # Check for non-answers first (skip evaluation for these cases)
+            if (not isinstance(answer, str) or 
+                not answer.strip() or 
+                (isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer) or
+                answer.startswith("Error generating answer:")):
+                # Non-answer case: skip evaluation, set defaults
+                confidence_score = 0
+                reason = "No Answer"
+                logger.info(f"[PROCESS] Non-answer detected for question '{question_text}', setting confidence=0, reason='No Answer'")
+            else:
+                # Valid answer: run evaluation
+                try:
+                    logger.info(f"[PROCESS] Evaluating answer for question: {question_text}")
+                    answer_relevancy_score, faithfulness_score = eval_faithful_answer(question_text, retriver_response, answer)
+                    confidence_score = calculate_confidence_score(answer_relevancy_score, faithfulness_score)
+                    reason = determine_reason(confidence_score, answer, answer_relevancy_score, faithfulness_score, 
+                                             eval_failed=False, retriver_response=retriver_response)
+                    logger.info(f"[PROCESS] Confidence score calculated: {confidence_score}, Reason: {reason}")
+                except Exception as eval_error:
+                    logger.error(f"[PROCESS] Error evaluating answer: {eval_error}")
+                    confidence_score = 0
+                    reason = "No Answer"  
+            
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
+            answer_obj["answered"] = 0 if (
+                not isinstance(answer, str) or
+                not answer.strip() or
+                "NEEDS_CLARIFICATION" in answer or
+                answer.startswith("Error generating answer:")
+            ) else 1
             if question_label is not None:
                 answer_obj["question_label"] = question_label
             if choices:
                 answer_obj["choices"] = choices
             if section_title is not None:
                 answer_obj["section_title"] = section_title
+            # Always include confidence_score for all responses
+            answer_obj["confidence_score"] = confidence_score
+            if reason is not None:
+                answer_obj["reason"] = reason
+            # Add dummy knowledge_base field (placeholder for future implementation)
+            answer_obj["knowledge_base"] = None
+            
+            # # Extract knowledge base sources from retrieved documents
+            # knowledge_base_sources = extract_knowledge_base_sources(retriver_response)
+            # if knowledge_base_sources:
+            #     answer_obj["knowledge_base"] = knowledge_base_sources
+
 
             answers.append(answer_obj)
             
