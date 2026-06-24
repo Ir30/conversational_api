@@ -204,17 +204,29 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             # Evaluate the answer and calculate confidence score
             confidence_score = 0
             reason = None
-            try:
-                logger.info(f"[PROCESS] Evaluating answer for question: {question_text}")
-                answer_relevancy_score, faithfulness_score = eval_faithful_answer(question_text, retriver_response, answer)
-                confidence_score = calculate_confidence_score(answer_relevancy_score, faithfulness_score)
-                reason = determine_reason(confidence_score, answer, answer_relevancy_score, faithfulness_score, 
-                                         eval_failed=False, retriver_response=retriver_response)
-                logger.info(f"[PROCESS] Confidence score calculated: {confidence_score}, Reason: {reason}")
-            except Exception as eval_error:
-                logger.error(f"[PROCESS] Error evaluating answer: {eval_error}")
+            
+            # Check for non-answers first (skip evaluation for these cases)
+            if (not isinstance(answer, str) or 
+                not answer.strip() or 
+                (isinstance(answer, str) and answer.strip().startswith("NEEDS_CLARIFICATION")) or
+                answer.startswith("Error generating answer:")):
+                # Non-answer case: skip evaluation, set defaults
                 confidence_score = 0
-                reason = determine_reason(confidence_score, answer, eval_failed=True, retriver_response=retriver_response)  
+                reason = "No Answer"
+                logger.info(f"[PROCESS] Non-answer detected for question '{question_text}', setting confidence=0, reason='No Answer'")
+            else:
+                # Valid answer: run evaluation
+                try:
+                    logger.info(f"[PROCESS] Evaluating answer for question: {question_text}")
+                    answer_relevancy_score, faithfulness_score = eval_faithful_answer(question_text, retriver_response, answer)
+                    confidence_score = calculate_confidence_score(answer_relevancy_score, faithfulness_score)
+                    reason = determine_reason(confidence_score, answer, answer_relevancy_score, faithfulness_score, 
+                                             eval_failed=False, retriver_response=retriver_response)
+                    logger.info(f"[PROCESS] Confidence score calculated: {confidence_score}, Reason: {reason}")
+                except Exception as eval_error:
+                    logger.error(f"[PROCESS] Error evaluating answer: {eval_error}")
+                    confidence_score = 0
+                    reason = "No Answer"  
             
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
             answer_obj["answered"] = 0 if (
