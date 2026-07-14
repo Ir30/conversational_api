@@ -13,7 +13,7 @@ from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
 from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
 from src.services.email_notification import send_notification_email
-from src.utils.eval import eval_faithful_answer, calculate_confidence_score, determine_reason
+from src.utils.eval import eval_reason
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -205,28 +205,34 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             confidence_score = 0
             reason = None
             
-            # Check for non-answers first (skip evaluation for these cases)
-            if (not isinstance(answer, str) or 
-                not answer.strip() or 
-                (isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer) or
-                answer.startswith("Error generating answer:")):
-                # Non-answer case: skip evaluation, set defaults
+            # Check for edge cases that should skip eval API call
+            if not isinstance(answer, str) or not answer.strip():
+                # Empty answer: skip evaluation
                 confidence_score = 0
-                reason = "No Answer"
-                logger.info(f"[PROCESS] Non-answer detected for question '{question_text}', setting confidence=0, reason='No Answer'")
+                reason = "No Answer - Empty response"
+                logger.info(f"[PROCESS] Empty answer detected for question '{question_text}', skipping eval API")
+            elif answer.startswith("Error generating answer:"):
+                # Answer generation failed: skip evaluation
+                confidence_score = 0
+                reason = "API Break - Answer generation failed"
+                logger.info(f"[PROCESS] Answer generation error detected for question '{question_text}', skipping eval API")
             else:
-                # Valid answer: run evaluation
+                # Valid answer (including NEEDS_CLARIFICATION): call eval API
                 try:
-                    logger.info(f"[PROCESS] Evaluating answer for question: {question_text}")
-                    answer_relevancy_score, faithfulness_score = eval_faithful_answer(question_text, retriver_response, answer)
-                    confidence_score = calculate_confidence_score(answer_relevancy_score, faithfulness_score)
-                    reason = determine_reason(confidence_score, answer, answer_relevancy_score, faithfulness_score, 
-                                             eval_failed=False, retriver_response=retriver_response)
-                    logger.info(f"[PROCESS] Confidence score calculated: {confidence_score}, Reason: {reason}")
+                    logger.info(f"[PROCESS] Calling eval_reason API for question: {question_text}")
+                    confidence_score, reason_code, user_message = eval_reason(question_text, retriver_response, answer)
+                    
+                    # Combine reason_code and user_message into single reason field
+                    if user_message:
+                        reason = f"{reason_code}: {user_message}"
+                    else:
+                        reason = reason_code
+                    
+                    logger.info(f"[PROCESS] Eval API results - Confidence: {confidence_score}, Reason: {reason}")
                 except Exception as eval_error:
-                    logger.error(f"[PROCESS] Error evaluating answer: {eval_error}")
+                    logger.error(f"[PROCESS] Evaluator API call failed: {eval_error}")
                     confidence_score = 0
-                    reason = "No Answer"  
+                    reason = "Evaluator API Break"  
             
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
             answer_obj["answered"] = 0 if (
