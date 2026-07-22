@@ -15,6 +15,48 @@ import pytest
 from unittest.mock import MagicMock, patch
 import types
 
+# Set all required env vars before any src module is imported (collection time).
+# config.py checks os.environ first; if all keys are present it skips env.properties
+# which contains unsubstituted #{...} CI placeholders that break int() parsing.
+_TEST_ENV_VARS = {
+    'OPENAPI_VERSION': '3.0.0',
+    'REGION': 'us-east-1',
+    'API_VERSION': '1.0',
+    'VAULT_URL': 'http://localhost:8200',
+    'REDIS:HOST': 'localhost',
+    'REDIS:PORT': '6379',
+    'REDIS_VAULT_PATH': 'test/redis',
+    'APP_ID': 'test-app',
+    'ENV': 'test',
+    'SERVICE': 'test-service',
+    'OPENSEARCH:PORT': '9200',
+    'OPENSEARCH:HOST': 'localhost',
+    'INDEX_NAME': 'test-index',
+    'BEDROCK_URL_ENDPOINT': 'http://localhost:8000',
+    'BEDROCK_HAIKU_4_5_MODEL_ID': 'test-haiku-4-5-model',
+    'BEDROCK_GUARDRAIL_ID': 'test-guardrail-id',
+    'BEDROCK_GUARDRAIL_VERSION': '1',
+    'RETRIEVED_DOCUMENT_SIZE': '5',
+    'SF_USER': 'test-user',
+    'SF_PASSWORD': 'test-password',
+    'SF_ROLE': 'test-role',
+    'SF_WH': 'test-warehouse',
+    'SF_AUTHENTICATOR': 'test-auth',
+    'SF_ACCOUNT': 'test-account',
+    'SF_DATABASE': 'test-db',
+    'SF_VAULT_PATH': 'test/snowflake',
+    'SMTP_HOST': 'localhost',
+    'SMTP_PORT': '25',
+    'FRONT_END_URL': 'http://localhost:3000',
+    'FROM_ADDR': 'test@test.com',
+    'EVAL_APP_ID': 'test-eval-app',
+    'EVAL_VAULT_PATH': 'test/eval',
+    'EVAL_TOKEN_URL': 'http://localhost:8000/token',
+    'EVAL_API_PATH': '/test/eval',
+    'TOKEN_EXPIRY': '55',
+}
+os.environ.update(_TEST_ENV_VARS)
+
 # Insert a top-level stub module for src.auth.vaultapi to prevent import-time HTTP calls
 # Some application modules call VaultApi at import time; creating this stub in
 # sys.modules prevents those calls from executing real network requests during collection.
