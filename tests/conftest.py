@@ -152,32 +152,7 @@ snowflake.connector.paramstyle = "format"
 @pytest.fixture(autouse=True)
 def mock_env():
     """Set up test environment with both OS environment variables and config mocks."""
-    env_vars = {
-        'OPENAPI_VERSION': '3.0.0',
-        'REGION': 'us-east-1',
-        'API_VERSION': '1.0',
-        'VAULT_URL': 'http://localhost:8200',
-        'REDIS:HOST': 'localhost',
-        'REDIS:PORT': '6379',
-        'REDIS_VAULT_PATH': 'test/redis',
-        'APP_ID': 'test-app',
-        'ENV': 'test',
-        'SERVICE': 'test-service',
-        'OPENSEARCH:PORT': '9200',
-        'OPENSEARCH:HOST': 'localhost',
-        'INDEX_NAME': 'test-index',
-        'BEDROCK_URL_ENDPOINT': 'http://localhost:8000',
-        'BEDROCK_HAIKU_4_5_MODEL_ID': 'test-haiku-4-5-model',
-        'RETRIEVED_DOCUMENT_SIZE': '5',
-        'SF_USER': 'test-user',
-        'SF_PASSWORD': 'test-password',
-        'SF_ROLE': 'test-role',
-        'SF_WH': 'test-warehouse',
-        'SF_AUTHENTICATOR': 'test-auth',
-        'SF_ACCOUNT': 'test-account',
-        'SF_DATABASE': 'test-db',
-        'SF_VAULT_PATH': 'test/snowflake'
-    }
+    env_vars = _TEST_ENV_VARS.copy()
     
     # Mock environment and config environment variables
     mock_env_variable = MagicMock()
