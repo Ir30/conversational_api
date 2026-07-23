@@ -26,7 +26,8 @@ from src.utils.eval import (
     eval_context_relevancy,
     eval_faithful_answer,
     calculate_confidence_score,
-    determine_reason
+    determine_reason,
+    eval_reason,
 )
 
 
@@ -100,10 +101,10 @@ class TestCalculateConfidenceScore:
         result = calculate_confidence_score([])
         assert result == 0
     
-    def test_low_relevancy_returns_zero(self):
-        """Test that answer_relevancy < 5 returns 0 confidence."""
+    def test_low_relevancy_returns_nonzero(self):
+        """answer_relevancy=4 → (4*0.7)*10 = 28 (no zero-clamp below 5)."""
         result = calculate_confidence_score(4.0)
-        assert result == 0
+        assert result == 28
     
     def test_single_value_relevancy_score(self):
         """Test calculation with single relevancy value (no faithfulness)."""
@@ -143,57 +144,59 @@ class TestCalculateConfidenceScore:
 class TestDetermineReason:
     """Test 3-tier reason determination logic."""
     
-    # TIER 1: Confidence >= 80 → None
-    
+    # TIER 1: Confidence >= 80 → "High Confidence"
+
     def test_tier1_high_confidence_no_reason(self):
-        """TIER 1: Confidence >= 80 should return None (no reason)."""
+        """TIER 1: Confidence >= 80 returns 'High Confidence'."""
         result = determine_reason(
             confidence_score=85,
             answer="Valid answer"
         )
-        assert result is None
-    
+        assert result == "High Confidence"
+
     def test_tier1_exactly_80_no_reason(self):
-        """TIER 1: Confidence == 80 should return None."""
+        """TIER 1: Confidence == 80 returns 'High Confidence'."""
         result = determine_reason(
             confidence_score=80,
             answer="Valid answer"
         )
-        assert result is None
-    
-    # TIER 2: 50 <= Confidence < 80 → "Low Confidence"
-    
-    def test_tier2_low_confidence_50_to_79(self):
-        """TIER 2: Confidence 50-79 should return 'Low Confidence'."""
-        for conf in [50, 60, 70, 79]:
-            result = determine_reason(
-                confidence_score=conf,
-                answer="Valid answer"
-            )
-            assert result == "Low Confidence"
-    
+        assert result == "High Confidence"
+
+    # TIER 2: 50-69 → "Low Confidence", 70-79 → "Medium Confidence"
+
+    def test_tier2_low_confidence_50_to_69(self):
+        """TIER 2: Confidence 50-69 returns 'Low Confidence'."""
+        for conf in [50, 60, 69]:
+            result = determine_reason(confidence_score=conf, answer="Valid answer")
+            assert result == "Low Confidence", f"Expected 'Low Confidence' for score {conf}"
+
+    def test_tier2_medium_confidence_70_to_79(self):
+        """TIER 2: Confidence 70-79 returns 'Medium Confidence'."""
+        for conf in [70, 75, 79]:
+            result = determine_reason(confidence_score=conf, answer="Valid answer")
+            assert result == "Medium Confidence", f"Expected 'Medium Confidence' for score {conf}"
+
     def test_tier2_ignores_other_factors_in_range(self):
-        """TIER 2: Ignores hallucination, wrong answer logic in 50-79 range."""
-        # Even if hallucination conditions met, should return Low Confidence
+        """TIER 2: Hallucination conditions are not checked in 70-79 range."""
         result = determine_reason(
             confidence_score=70,
             answer="Valid answer",
-            answer_relevancy_score=8,  # Would trigger hallucination normally
-            faithfulness_score=[1, 1, 1],  # Very low support
+            answer_relevancy_score=8,
+            faithfulness_score=[1, 1, 1],
             retriver_response=[{"doc": 1}]
         )
-        assert result == "Low Confidence"  # Not "Hallucination"
+        assert result == "Medium Confidence"  # Not "Hallucination"
     
     # TIER 3: Confidence < 50 → Specific reason
     
-    def test_tier3_api_break_no_answer(self):
-        """TIER 3: No answer should return 'API Break'."""
+    def test_tier3_no_answer_returns_no_answer(self):
+        """TIER 3: None answer returns 'No Answer' (API Break requires error prefix string)."""
         result = determine_reason(
             confidence_score=10,
             answer=None,
             retriver_response=[{"doc": 1}]
         )
-        assert result == "API Break"
+        assert result == "No Answer"
     
     def test_tier3_api_break_error_answer(self):
         """TIER 3: Error answer should return 'API Break'."""
@@ -281,15 +284,14 @@ class TestDetermineReason:
         assert result is None
     
     def test_tier3_order_api_break_checked_first(self):
-        """TIER 3: API Break is checked before other reasons."""
-        # Even if other conditions match, API Break should be detected first
+        """TIER 3: 'Error generating answer:' prefix triggers API Break before No Answer."""
         result = determine_reason(
             confidence_score=10,
-            answer=None,  # API Break trigger
-            answer_relevancy_score=2,  # Would trigger Wrong Answer
-            retriver_response=[]  # Would trigger KB Not Found
+            answer="Error generating answer: timeout",
+            answer_relevancy_score=2,
+            retriver_response=[]
         )
-        assert result == "API Break"  # Checked first
+        assert result == "API Break"  # Checked before KB Not Found / No Answer
 
 
 class TestEvalContextRelevancy:
@@ -415,13 +417,12 @@ class TestIntegrationScenarios:
     """Integration tests combining multiple functions."""
     
     def test_end_to_end_high_confidence_scenario(self):
-        """Test end-to-end with high confidence (>=80): no confidence_score shown."""
-        # High relevancy (10) + high faithfulness (avg 10) = 100 confidence
+        """Test end-to-end with high confidence (>=80): returns 'High Confidence'."""
         confidence = calculate_confidence_score(10.0, [10, 10, 10])
         reason = determine_reason(confidence, "Good answer")
-        
+
         assert confidence == 100
-        assert reason is None  # TIER 1: No reason for high confidence
+        assert reason == "High Confidence"  # TIER 1
     
     def test_end_to_end_low_confidence_scenario(self):
         """Test end-to-end with low confidence (50-79): shows Low Confidence."""
@@ -466,5 +467,326 @@ class TestIntegrationScenarios:
             faithfulness_score=[5, 5, 5],
             retriver_response=[{"doc": 1}]
         )
-        
+
         assert reason == "Wrong Answer"  # TIER 3: Relevancy < 5
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: _serialize_contexts fallback & truncation (lines 37, 41-43)
+# ---------------------------------------------------------------------------
+
+class TestSerializeContextsAdditional:
+
+    def test_fallback_non_string_non_dict_non_doc(self):
+        """Line 37: fallback str() branch for unknown types."""
+        class WeirdObj:
+            def __str__(self): return "weird"
+        result = _serialize_contexts([WeirdObj()])
+        assert "weird" in result
+
+    def test_truncation_at_max_total_length(self):
+        """Lines 41-43: truncation warning branch when total length exceeded."""
+        big = "A" * 3000
+        contexts = [big, big]  # second would exceed default 5000 limit
+        result = _serialize_contexts(contexts, max_total_length=5000)
+        # Only first context fits; second is dropped
+        assert result.count("A" * 100) >= 1
+        # Result should be shorter than both combined
+        assert len(result) < len(big) * 2
+
+    def test_langchain_document_page_content(self):
+        """page_content attribute branch: LangChain Document-like object."""
+        class FakeDoc:
+            page_content = "doc text"
+        result = _serialize_contexts([FakeDoc()])
+        assert "doc text" in result
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: calculate_confidence_score exception path (lines 213-215)
+# ---------------------------------------------------------------------------
+
+class TestCalculateConfidenceScoreExtra:
+
+    def test_exception_returns_zero(self):
+        """Lines 213-215: exception inside calculate_confidence_score returns 0."""
+        # Pass an object that raises on float() to trigger the except branch
+        class Bad:
+            def __float__(self): raise ValueError("not a number")
+        result = calculate_confidence_score(Bad())
+        assert result == 0
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: determine_reason exception path (lines 289-291)
+# ---------------------------------------------------------------------------
+
+class TestDetermineReasonExtra:
+
+    def test_exception_returns_none(self):
+        """Lines 289-291: exception inside determine_reason returns None."""
+        # Pass an object whose >= comparison raises
+        class BadScore:
+            def __ge__(self, other): raise TypeError("boom")
+            def __le__(self, other): raise TypeError("boom")
+            def __lt__(self, other): raise TypeError("boom")
+        result = determine_reason(BadScore(), "answer")
+        assert result is None
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: eval_context_relevancy (lines 67-107)
+# ---------------------------------------------------------------------------
+
+def _mock_cfg(mock_cfg):
+    mock_cfg.eval_app_id = "test_app"
+    mock_cfg.eval_vault_path = "test/vault"
+    mock_cfg.eval_token_url = "https://example.com/token/v1"
+    mock_cfg.eval_api_path = "/api/v1"
+
+
+class TestEvalContextRelevancyFull:
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_success_returns_score(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 67-107: successful call returns context_relevancy score."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [8, 5, 3]}}"
+        mock_post.return_value = resp
+
+        result = eval_context_relevancy("what is AI?", ["context A"])
+
+        assert result == [8, 5, 3]
+        mock_post.assert_called_once()
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_non_200_returns_none(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 97-99: non-200 response returns None."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 503
+        resp.text = "Service Unavailable"
+        mock_post.return_value = resp
+
+        result = eval_context_relevancy("query", ["ctx"])
+        assert result is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.GenerateToken')
+    def test_exception_returns_none(self, mock_token_gen, mock_cfg):
+        """Lines 109-113: exception in the function returns None."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.side_effect = RuntimeError("vault down")
+
+        result = eval_context_relevancy("query", ["ctx"])
+        assert result is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_url_constructed_correctly(self, mock_token_gen, mock_post, mock_cfg):
+        """Line 86: URL replaces /token/v1 and appends eval_api_path + /eval_context."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': 7}}"
+        mock_post.return_value = resp
+
+        eval_context_relevancy("q", [])
+
+        called_url = mock_post.call_args[0][0]
+        assert "/token/v1" not in called_url
+        assert "/api/v1/eval_context" in called_url
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: eval_faithful_answer (lines 128-175)
+# ---------------------------------------------------------------------------
+
+class TestEvalFaithfulAnswerFull:
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_success_returns_scores(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 128-175: success path returns (answer_relevancy, faithfulness)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 9}, 'faithfulness': {'score': [8, 7, 9]}}"
+        mock_post.return_value = resp
+
+        ar, faith = eval_faithful_answer("query", ["doc"], "answer text")
+
+        assert ar == 9
+        assert faith == [8, 7, 9]
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_non_200_returns_none_none(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 163-165: non-200 returns (None, None)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 422
+        resp.text = "Unprocessable Entity"
+        mock_post.return_value = resp
+
+        ar, faith = eval_faithful_answer("q", [], "a")
+        assert ar is None
+        assert faith is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.GenerateToken')
+    def test_exception_returns_none_none(self, mock_token_gen, mock_cfg):
+        """Lines 177-181: exception returns (None, None)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.side_effect = Exception("network error")
+
+        ar, faith = eval_faithful_answer("q", [], "a")
+        assert ar is None
+        assert faith is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_payload_includes_llm_output(self, mock_token_gen, mock_post, mock_cfg):
+        """Line 132: llm_output is included in request payload."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 5}, 'faithfulness': {'score': [5]}}"
+        mock_post.return_value = resp
+
+        eval_faithful_answer("my query", ["ctx"], "my answer")
+
+        _, kwargs = mock_post.call_args
+        assert kwargs['json']['llm_output'] == "my answer"
+        assert kwargs['json']['query'] == "my query"
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage: eval_reason (lines 336-369)
+# ---------------------------------------------------------------------------
+
+class TestEvalReason:
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_success_returns_tuple(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 336-369: success returns (confidence_score, reason_code, user_message)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "confidence_score": 85,
+            "reason_code": "High Confidence",
+            "user_message": "Great answer!"
+        }
+        mock_post.return_value = resp
+
+        score, reason, msg = eval_reason("what is AI?", ["context"], "AI is cool")
+
+        assert score == 85
+        assert reason == "High Confidence"
+        assert msg == "Great answer!"
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_non_200_returns_api_break(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 355-357: non-200 returns (0, 'Evaluator API Break', None)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 500
+        resp.text = "Internal Server Error"
+        mock_post.return_value = resp
+
+        score, reason, msg = eval_reason("q", [], "a")
+
+        assert score == 0
+        assert reason == "Evaluator API Break"
+        assert msg is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.GenerateToken')
+    def test_exception_returns_api_break(self, mock_token_gen, mock_cfg):
+        """Lines 371-374: exception returns (0, 'Evaluator API Break', None)."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.side_effect = Exception("boom")
+
+        score, reason, msg = eval_reason("q", [], "a")
+
+        assert score == 0
+        assert reason == "Evaluator API Break"
+        assert msg is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_url_constructed_correctly(self, mock_token_gen, mock_post, mock_cfg):
+        """Line 344: URL ends with /eval_reason."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"confidence_score": 50, "reason_code": "Low Confidence", "user_message": None}
+        mock_post.return_value = resp
+
+        eval_reason("q", [], "a")
+
+        called_url = mock_post.call_args[0][0]
+        assert called_url.endswith("/eval_reason")
+        assert "/token/v1" not in called_url
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_missing_fields_use_defaults(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 363-365: missing response fields fall back to defaults."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {}  # no fields
+        mock_post.return_value = resp
+
+        score, reason, msg = eval_reason("q", [], "a")
+
+        assert score == 0
+        assert reason == "Unknown"
+        assert msg is None
+
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_payload_includes_all_fields(self, mock_token_gen, mock_post, mock_cfg):
+        """Lines 320-325: request payload includes query, context, and llm_output."""
+        _mock_cfg(mock_cfg)
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"confidence_score": 70, "reason_code": "Low Confidence", "user_message": None}
+        mock_post.return_value = resp
+
+        eval_reason("my question", ["ctx1"], "my answer")
+
+        _, kwargs = mock_post.call_args
+        assert kwargs['json']['query'] == "my question"
+        assert kwargs['json']['llm_output'] == "my answer"
+        assert "ctx1" in kwargs['json']['retrieval_context']

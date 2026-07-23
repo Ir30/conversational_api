@@ -290,3 +290,86 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
         logger.error(f"[EVAL] Error determining reason: {e}", exc_info=True)
         return None
 
+
+def eval_reason(query, retrieval_context, llm_output):
+    """
+    Call /eval_reason endpoint to get confidence score, reason code, and user message in one API call.
+    
+    This is the unified evaluation endpoint that combines answer relevancy and faithfulness evaluation
+    with intelligent reason generation.
+    
+    Args:
+        query: The question being asked
+        retrieval_context: List of retrieved documents (LangChain Documents, dicts, or strings)
+        llm_output: The generated answer/response
+    
+    Returns:
+        tuple: (confidence_score, reason_code, user_message)
+            - confidence_score (int): 0-100 confidence score
+            - reason_code (str): Reason category (e.g., "High Confidence", "Low Confidence", "No Answer")
+            - user_message (str): Detailed explanation for the user
+        
+        Returns (0, "Evaluator API Break", None) if the API call fails
+    """
+    try:
+        logger.info(f"[EVAL] Starting eval_reason evaluation for query: {query[:100]}...")
+        
+        # Serialize contexts using helper function
+        serialized_contexts = _serialize_contexts(retrieval_context)
+        
+        req_obj = {
+            "query": query,
+            "retrieval_context": serialized_contexts,
+            "llm_output": llm_output
+        }
+        
+        # Log payload size for debugging
+        payload_size = len(json.dumps(req_obj))
+        logger.info(f"[EVAL] Payload size: {payload_size} bytes")
+        
+        # Generate access token
+        generate_token = GenerateToken()
+        access_token = generate_token.get_app_access_token(
+            config.eval_app_id,
+            config.eval_vault_path
+        )
+        logger.info(f"[EVAL] Token obtained successfully for eval_reason evaluation")
+        
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json"
+        }
+        
+        # Call evaluator API endpoint
+        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_reason"
+        logger.info(f"[EVAL] Calling evaluator API: {url}")
+        
+        response = requests.post(
+            url,
+            headers=headers,
+            json=req_obj,
+            verify=os.environ.get("SSL_CERT_FILE", False),
+            timeout=30
+        )
+        
+        if response.status_code != 200:
+            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            return 0, "Evaluator API Break", None
+        
+        logger.info(f"[EVAL] Evaluator API response: {response.text}")
+        result = response.json()
+        
+        # Extract response fields
+        confidence_score = result.get("confidence_score", 0)
+        reason_code = result.get("reason_code", "Unknown")
+        user_message = result.get("user_message")
+        
+        logger.info(f"[EVAL] eval_reason results - Confidence: {confidence_score}, Reason: {reason_code}, Message: {user_message}")
+        
+        return confidence_score, reason_code, user_message
+        
+    except Exception as e:
+        logger.error(f"[EVAL] ERROR in eval_reason: {str(e)}", exc_info=True)
+        traceback.print_exc()
+        return 0, "Evaluator API Break", None
+
