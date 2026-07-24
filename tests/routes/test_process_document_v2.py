@@ -924,7 +924,10 @@ class TestProcessLlmAndUpload:
         """Lines 215-217: redis.add_memory_entry is called for each question answered"""
         questions = [{"question": "Q1?", "question_type": "text"}]
         with patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
-             patch('routes.process_document_v2.AWSClass') as mock_aws:
+             patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('src.services.model.QueryEngine') as mock_qe, \
+             patch('src.services.model.BedrockEmbeddings') as mock_embed, \
+             patch('routes.process_document_v2.eval_reason') as mock_eval_reason:
             mock_redis_inst = MagicMock()
             mock_redis_inst.get_memory_recent.return_value = []
             mock_redis_cls.return_value = mock_redis_inst
@@ -933,6 +936,15 @@ class TestProcessLlmAndUpload:
             mock_session.resource.return_value = MagicMock()
             mock_aws.return_value.get_boto3_session.return_value = mock_session
             mock_aws.return_value.region = 'us-east-1'
+            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+            
+            # Mock QueryEngine and retriever
+            mock_qe_inst = MagicMock()
+            mock_qe_inst.retrieve_documents = AsyncMock(return_value=[])
+            mock_qe.return_value = mock_qe_inst
+            
+            # Mock eval_reason to return valid values
+            mock_eval_reason.return_value = (75, "Medium Confidence", None)
 
             temp_file = "temp_redis_add.pdf"
             with open(temp_file, 'w') as f:
@@ -982,11 +994,23 @@ class TestProcessLlmAndUpload:
     def test_backup_cleanup_on_success(self, mock_chains, mock_load_document,
                                        mock_sf_helper, mock_redis):
         """Lines 247-251: backup questions file is removed after successful processing"""
-        with patch('routes.process_document_v2.AWSClass') as mock_aws:
+        with patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('src.services.model.QueryEngine') as mock_qe, \
+             patch('src.services.model.BedrockEmbeddings') as mock_embed, \
+             patch('routes.process_document_v2.eval_reason') as mock_eval_reason:
             mock_session = MagicMock()
             mock_session.resource.return_value = MagicMock()
             mock_aws.return_value.get_boto3_session.return_value = mock_session
             mock_aws.return_value.region = 'us-east-1'
+            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+            
+            # Mock QueryEngine and retriever
+            mock_qe_inst = MagicMock()
+            mock_qe_inst.retrieve_documents = AsyncMock(return_value=[])
+            mock_qe.return_value = mock_qe_inst
+            
+            # Mock eval_reason to return valid values
+            mock_eval_reason.return_value = (75, "Medium Confidence", None)
 
             temp_file = "temp_cleanup.pdf"
             questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
