@@ -13,7 +13,7 @@ from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
 from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
 from src.services.email_notification import send_notification_email
-from src.utils.eval import eval_reason
+from src.utils.eval import eval_reason, extract_kb_filenames
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -251,13 +251,10 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             answer_obj["confidence_score"] = confidence_score
             if reason is not None:
                 answer_obj["reason"] = reason
-            # Add dummy knowledge_base field (placeholder for future implementation)
-            answer_obj["knowledge_base"] = None
             
-            # # Extract knowledge base sources from retrieved documents
-            # knowledge_base_sources = extract_knowledge_base_sources(retriver_response)
-            # if knowledge_base_sources:
-            #     answer_obj["knowledge_base"] = knowledge_base_sources
+            # Extract knowledge base filenames from first 3 retrieved documents
+            kb_filenames = extract_kb_filenames(retriver_response, max_docs=3)
+            answer_obj["knowledge_base"] = kb_filenames  # Will be list like ["doc1.pdf", "doc2.pdf"] or None
 
 
             answers.append(answer_obj)

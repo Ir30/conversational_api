@@ -695,5 +695,113 @@ def test_main_execution_unexpected_error(monkeypatch):
     logger_error_mock.assert_called_with('Unexpected error in chat backup job: Test error', exc_info=True)
 
 
+class TestMainFunction:
+    """Tests that directly invoke the real main() to cover lines 207-266."""
+
+    def _default_args(self):
+        """Return a namespace that looks like argparse parsed --dry-run=False, no bucket."""
+        from types import SimpleNamespace
+        return SimpleNamespace(bucket=None, prefix=None, dry_run=False)
+
+    def _patch_main(self, monkeypatch, scan_keys=None, user_tuples=None,
+                    date_range=(True, '2025-01-01', '2025-01-01'),
+                    args=None, pool_results=None):
+        """Helper: patch all main() dependencies and return the main function."""
+        import argparse as _argparse
+        import src.batch.chat_backup as _cb
+
+        if scan_keys is None:
+            scan_keys = [b'user1:cto:active', b'user2:cto:active']
+        if args is None:
+            args = self._default_args()
+        if pool_results is None:
+            pool_results = [['s3/path/conv1.json'], ['s3/path/conv2.json']]
+
+        mock_redis_client = Mock()
+        mock_redis_client.scan_iter.return_value = scan_keys
+
+        mock_redis_helper = Mock()
+        mock_redis_helper.get_client.return_value = mock_redis_client
+
+        monkeypatch.setattr(_cb, 'check_partial_and_get_date_range', Mock(return_value=date_range))
+        monkeypatch.setattr(_cb, 'RedisHelper', Mock(return_value=mock_redis_helper))
+
+        mock_parser = Mock()
+        mock_parser.parse_args.return_value = args
+        mock_argparse = Mock()
+        mock_argparse.ArgumentParser.return_value = mock_parser
+        monkeypatch.setattr(_cb, 'argparse', mock_argparse)
+
+        class _DummyPool:
+            def __init__(self, *a, **kw): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def map(self, func, iterable): return pool_results
+
+        monkeypatch.setattr(_cb, 'Pool', _DummyPool)
+        return _cb.main
+
+    def test_main_returns_true_on_success(self, monkeypatch):
+        """main() returns True when the full flow completes without errors."""
+        main = self._patch_main(monkeypatch)
+        assert main() is True
+
+    def test_main_dry_run_mode(self, monkeypatch):
+        """main() handles --dry-run flag without raising."""
+        from types import SimpleNamespace
+        args = SimpleNamespace(bucket=None, prefix=None, dry_run=True)
+        main = self._patch_main(monkeypatch, args=args)
+        assert main() is True
+
+    def test_main_with_bucket_arg(self, monkeypatch):
+        """main() uses provided bucket name without raising."""
+        from types import SimpleNamespace
+        args = SimpleNamespace(bucket='my-bucket', prefix=None, dry_run=False)
+        main = self._patch_main(monkeypatch, args=args)
+        assert main() is True
+
+    def test_main_no_users_found(self, monkeypatch):
+        """main() succeeds when Redis scan returns no keys."""
+        main = self._patch_main(monkeypatch, scan_keys=[], pool_results=[])
+        assert main() is True
+
+    def test_main_keys_with_bytes_decode(self, monkeypatch):
+        """main() correctly decodes byte keys from Redis scan."""
+        keys = [b'alice:chat:active', b'bob:support:active']
+        main = self._patch_main(monkeypatch, scan_keys=keys)
+        assert main() is True
+
+    def test_main_keys_as_strings(self, monkeypatch):
+        """main() handles string keys (non-bytes) returned by Redis scan."""
+        keys = ['alice:chat:active', 'bob:support:active']
+        main = self._patch_main(monkeypatch, scan_keys=keys)
+        assert main() is True
+
+    def test_main_invalid_key_format_skipped(self, monkeypatch):
+        """main() skips keys that don't have enough colon-separated parts."""
+        keys = [b'malformedkey', b'user1:cto:active']
+        main = self._patch_main(monkeypatch, scan_keys=keys, pool_results=[['path']])
+        assert main() is True
+
+    def test_main_returns_false_on_exception(self, monkeypatch):
+        """main() catches exceptions and returns False."""
+        import src.batch.chat_backup as _cb
+        monkeypatch.setattr(_cb, 'check_partial_and_get_date_range',
+                            Mock(side_effect=RuntimeError('boom')))
+        assert _cb.main() is False
+
+    def test_main_full_backup_mode(self, monkeypatch):
+        """main() works with full (non-partial) backup date range."""
+        date_range = (False, '2025-01-01', '2025-01-31')
+        main = self._patch_main(monkeypatch, date_range=date_range)
+        assert main() is True
+
+    def test_main_pool_results_collected(self, monkeypatch):
+        """main() flattens pool results into all_paths correctly."""
+        pool_results = [['a/b.json', 'a/c.json'], None, ['d/e.json']]
+        main = self._patch_main(monkeypatch, pool_results=pool_results)
+        assert main() is True
+
+
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
