@@ -41,25 +41,8 @@ import src.utils.prompts as prompts_module
 @pytest.fixture(autouse=True)
 def patch_aws_and_embeddings():
     with patch('src.services.model.AWSClass') as mock_aws, \
-         patch('src.services.model.BedrockEmbeddings') as mock_embed, \
-         patch('src.db.osHelper.AWSClass') as mock_os_aws, \
-         patch('src.db.osHelper.OpenSearch') as mock_opensearch:
-        # Mock for src.services.model.AWSClass
-        mock_aws_instance = Mock()
-        mock_aws_instance.get_bedrock_client.return_value = Mock()
-        mock_aws_instance.get_awsauth.return_value = ('user', 'pass')
-        mock_aws.return_value = mock_aws_instance
-        
-        # Mock for src.db.osHelper.AWSClass
-        mock_os_aws_instance = Mock()
-        mock_os_aws_instance.get_awsauth.return_value = ('user', 'pass')
-        mock_os_aws.return_value = mock_os_aws_instance
-        
-        # Mock OpenSearch client
-        mock_opensearch.return_value = Mock()
-        
-        # Mock BedrockEmbeddings
-        mock_embed.return_value = Mock()
+         patch('src.services.model.BedrockEmbeddings') as mock_embed:
+        mock_aws.return_value.get_bedrock_client.return_value = Mock()
         yield
 
 
@@ -178,15 +161,37 @@ class TestQueryEngine:
 class TestRetrievalAugmentedRunner:
     """Lines 74-82."""
 
-    def test_init_creates_embedding_function(self):
+    def test_init_creates_embedding_function(self, patch_aws_and_embeddings):
         """RetrievalAugmentedRunner.__init__ sets embedding_function via BedrockEmbeddings."""
-        # The autouse fixture already patches AWSClass and BedrockEmbeddings
-        # Just instantiate and verify the behavior
-        runner = RetrievalAugmentedRunner()
-        
-        # Verify embedding_function was set
-        assert hasattr(runner, 'embedding_function')
-        assert runner.embedding_function is not None
+        # patch_aws_and_embeddings (autouse) already patches AWSClass and BedrockEmbeddings.
+        # We access the mocks to verify calls.
+        with patch('src.services.model.BedrockEmbeddings') as mock_embed_cls:
+            mock_embed_instance = Mock()
+            mock_embed_cls.return_value = mock_embed_instance
+
+            runner = RetrievalAugmentedRunner()
+
+            mock_embed_cls.assert_called_once()
+            assert runner.embedding_function is mock_embed_instance
+
+    def test_call_delegates_to_query_engine(self, patch_aws_and_embeddings):
+        """__call__ creates a QueryEngine and returns its query result."""
+        with patch('src.services.model.QueryEngine') as mock_qe_cls:
+            mock_qe_instance = Mock()
+            mock_qe_instance.query = AsyncMock(return_value={'answer': 'hi', 'status_code': 200})
+            mock_qe_cls.return_value = mock_qe_instance
+
+            runner = RetrievalAugmentedRunner()
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(runner('test query', 'memory', verbose=False))
+            finally:
+                loop.close()
+
+            mock_qe_instance.query.assert_called_once_with('test query', 'memory', False)
+            assert result['answer'] == 'hi'
+
+
 # ============================================================================
 # Chat Tests
 # ============================================================================
@@ -201,28 +206,11 @@ class TestChat:
     """
 
     @pytest.fixture
-    def chat(self):
+    def chat(self, mock_redis):
         """Return a Chat instance with AWSClass, BedrockEmbeddings, and RedisHelper all mocked."""
-        # patch_aws_and_embeddings (autouse) handles AWSClass + BedrockEmbeddings automatically
-        with patch('src.services.model.RedisHelper') as mock_r, \
-             patch('src.services.model.RetrievalAugmentedRunner') as mock_rar, \
-             patch('src.db.osHelper.OpenSearchHelper') as mock_os_helper:
-            mock_r.return_value.get_disabled_conversation.return_value = False
-            mock_r.return_value.get_conversation_recent.return_value = []
-            mock_r.return_value.add_conversation = MagicMock()
-            mock_r.return_value.disable_conversation = MagicMock()
-            
-            mock_rar_instance = Mock()
-            mock_rar.return_value = mock_rar_instance
-            
-            # Mock OpenSearchHelper to prevent OSRetriver creation
-            mock_os_helper_instance = Mock()
-            mock_os_helper.return_value = mock_os_helper_instance
-            
-            chat_instance = Chat('u1', 'c1', 'cto')
-            chat_instance.redis = mock_r.return_value
-            chat_instance.model = mock_rar_instance
-            yield chat_instance
+        # patch_aws_and_embeddings (autouse) handles AWSClass + BedrockEmbeddings.
+        # mock_redis (defined in this file) patches src.services.model.RedisHelper.
+        return Chat('u1', 'c1', 'cto')
 
     def test_chat_init_sets_attributes(self, chat):
         """Chat.__init__ sets user_id, conversation_id, chat_type."""
@@ -232,18 +220,18 @@ class TestChat:
         assert chat.memory == ''
         assert chat.error_count == 0
 
-    def test_load_memory_disabled_returns_false(self, chat):
+    def test_load_memory_disabled_returns_false(self, chat, mock_redis):
         """load_memory returns False when conversation is disabled."""
-        chat.redis.get_disabled_conversation.return_value = True
+        mock_redis.return_value.get_disabled_conversation.return_value = True
         result = chat.load_memory()
         assert result is False
         assert chat.memory == ''
 
-    def test_load_memory_enabled_loads_history(self, chat):
+    def test_load_memory_enabled_loads_history(self, chat, mock_redis):
         """load_memory returns True and builds memory string from conversation."""
         import json as _json
-        chat.redis.get_disabled_conversation.return_value = False
-        chat.redis.get_conversation_recent.return_value = [
+        mock_redis.return_value.get_disabled_conversation.return_value = False
+        mock_redis.return_value.get_conversation_recent.return_value = [
             _json.dumps({'userMsg': 'hello', 'botMsg': 'hi'})
         ]
         result = chat.load_memory()
@@ -251,34 +239,34 @@ class TestChat:
         assert 'Human: hello' in chat.memory
         assert 'Assistant: hi' in chat.memory
 
-    def test_load_memory_with_dict_messages(self, chat):
+    def test_load_memory_with_dict_messages(self, chat, mock_redis):
         """load_memory handles already-parsed dict messages."""
-        chat.redis.get_disabled_conversation.return_value = False
-        chat.redis.get_conversation_recent.return_value = [
+        mock_redis.return_value.get_disabled_conversation.return_value = False
+        mock_redis.return_value.get_conversation_recent.return_value = [
             {'userMsg': 'q', 'botMsg': 'a'}
         ]
         result = chat.load_memory()
         assert result is True
         assert 'Human: q' in chat.memory
 
-    def test_save_memory_calls_redis(self, chat):
+    def test_save_memory_calls_redis(self, chat, mock_redis):
         """save_memory calls redis.add_conversation; does not disable when valid."""
         chat.valid = True
         chat.save_memory('question?', 'answer!')
-        chat.redis.add_conversation.assert_called_once_with(
+        mock_redis.return_value.add_conversation.assert_called_once_with(
             'u1', 'c1', 'question?', 'answer!', 'cto'
         )
-        chat.redis.disable_conversation.assert_not_called()
+        mock_redis.return_value.disable_conversation.assert_not_called()
 
-    def test_save_memory_disables_when_not_valid(self, chat):
+    def test_save_memory_disables_when_not_valid(self, chat, mock_redis):
         """save_memory calls disable_conversation when valid is False."""
         chat.valid = False
         chat.save_memory('q', 'a')
-        chat.redis.disable_conversation.assert_called_once()
+        mock_redis.return_value.disable_conversation.assert_called_once()
 
-    def test_converse_disabled_returns_error(self, chat):
+    def test_converse_disabled_returns_error(self, chat, mock_redis):
         """converse returns 500 error response when conversation is disabled."""
-        chat.redis.get_disabled_conversation.return_value = True
+        mock_redis.return_value.get_disabled_conversation.return_value = True
 
         loop = asyncio.new_event_loop()
         try:
@@ -289,26 +277,26 @@ class TestChat:
         assert result['status_code'] == 500
         assert 'No More Service Allowed' in result['answer']
 
-    # def test_converse_calls_model_and_saves(self, chat):
-    #     """converse loads memory, calls model, processes response, and saves."""
-    #     chat.redis.get_disabled_conversation.return_value = False
-    #     chat.redis.get_conversation_recent.return_value = []
-    #     chat.model = AsyncMock(return_value={
-    #         'answer': 'The answer is 42.',
-    #         'context': [],
-    #         'question': 'hello',
-    #         'status_code': 200
-    #     })
+    def test_converse_calls_model_and_saves(self, chat, mock_redis):
+        """converse loads memory, calls model, processes response, and saves."""
+        mock_redis.return_value.get_disabled_conversation.return_value = False
+        mock_redis.return_value.get_conversation_recent.return_value = []
+        chat.model = AsyncMock(return_value={
+            'answer': 'The answer is 42.',
+            'context': [],
+            'question': 'hello',
+            'status_code': 200
+        })
 
-    #     loop = asyncio.new_event_loop()
-    #     try:
-    #         result = loop.run_until_complete(chat.converse('hello', verbose=False))
-    #     finally:
-    #         loop.close()
+        loop = asyncio.new_event_loop()
+        try:
+            result = loop.run_until_complete(chat.converse('hello', verbose=False))
+        finally:
+            loop.close()
 
-    #     assert result['status_code'] == 200
-    #     assert 'answer' in result
-    #     mock_redis.return_value.add_conversation.assert_called_once()
+        assert result['status_code'] == 200
+        assert 'answer' in result
+        mock_redis.return_value.add_conversation.assert_called_once()
 
     def test_process_response_strips_followup_tags(self, chat):
         """process_response removes follow-up XML tags from the answer."""
@@ -336,6 +324,48 @@ class TestChat:
             loop.close()
 
         assert result['status_code'] == 400
+
+    def test_get_response_by_type_text(self, chat):
+        """get_response_by_type delegates text questions to QueryEngine.query."""
+        with patch('src.services.model.QueryEngine') as mock_qe:
+            mock_qe_inst = Mock()
+            mock_qe_inst.query = AsyncMock(return_value={
+                'answer': 'Result text', 'context': [], 'status_code': 200
+            })
+            mock_qe.return_value = mock_qe_inst
+
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(
+                    chat.get_response_by_type(DummyQItem('What is AI?', 'text'))
+                )
+            finally:
+                loop.close()
+
+        assert result['status_code'] == 200
+        assert result['question_type'] == 'text'
+
+    def test_get_response_by_type_multiple_choice(self, chat):
+        """get_response_by_type handles multiple_choice and matches to choices."""
+        with patch('src.services.model.QueryEngine') as mock_qe:
+            mock_qe_inst = Mock()
+            mock_qe_inst.query = AsyncMock(return_value={
+                'answer': 'Option A', 'context': [], 'status_code': 200
+            })
+            mock_qe.return_value = mock_qe_inst
+
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(
+                    chat.get_response_by_type(
+                        DummyQItem('Pick one?', 'multiple_choice', choices=['Option A', 'Option B'])
+                    )
+                )
+            finally:
+                loop.close()
+
+        assert result['question_type'] == 'multiple_choice'
+        assert result['answer'] == 'Option A'
 
     def test_process_docs_gathers_responses(self, chat):
         """process_docs runs get_response_by_type for all questions concurrently."""
