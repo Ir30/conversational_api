@@ -10,15 +10,15 @@ This module provides comprehensive test coverage for:
 """
 
 import pytest
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch, call, Mock
 import json
-try:
-    from langchain_core.documents import Document
-except ImportError:
-    try:
-        from langchain.docstore.document import Document
-    except ImportError:
-        from langchain.schema import Document
+
+# Create a simple Document class for testing since langchain modules are mocked
+class Document:
+    """Simple Document class for testing purposes."""
+    def __init__(self, page_content="", metadata=None):
+        self.page_content = page_content
+        self.metadata = metadata if metadata is not None else {}
 
 # Import the functions under test
 from src.utils.eval import (
@@ -28,6 +28,7 @@ from src.utils.eval import (
     calculate_confidence_score,
     determine_reason,
     eval_reason,
+    extract_kb_filenames,
 )
 
 
@@ -790,3 +791,211 @@ class TestEvalReason:
         assert kwargs['json']['query'] == "my question"
         assert kwargs['json']['llm_output'] == "my answer"
         assert "ctx1" in kwargs['json']['retrieval_context']
+
+
+class TestExtractKBFilenames:
+    """Test knowledge base filename extraction from retrieved documents."""
+    
+    def test_empty_retriever_response_returns_none(self):
+        """Test that empty retriever response returns None."""
+        result = extract_kb_filenames([])
+        assert result is None
+    
+    def test_none_retriever_response_returns_none(self):
+        """Test that None retriever response returns None."""
+        result = extract_kb_filenames(None)
+        assert result is None
+    
+    def test_extract_from_document_name_field(self):
+        """Test extraction from 'document_name' field (highest priority)."""
+        docs = [
+            Document(page_content="content", metadata={"document_name": "file1.pdf"}),
+            Document(page_content="content", metadata={"document_name": "file2.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["file1.pdf", "file2.pdf"]
+    
+    def test_extract_from_file_name_field(self):
+        """Test extraction from 'file_name' field (second priority)."""
+        docs = [
+            Document(page_content="content", metadata={"file_name": "doc1.docx"}),
+            Document(page_content="content", metadata={"file_name": "doc2.docx"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["doc1.docx", "doc2.docx"]
+    
+    def test_extract_from_filename_field(self):
+        """Test extraction from 'filename' field (third priority)."""
+        docs = [
+            Document(page_content="content", metadata={"filename": "report.xlsx"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["report.xlsx"]
+    
+    def test_extract_from_source_path_fallback(self):
+        """Test extraction from 'source' path when no direct filename field exists."""
+        docs = [
+            Document(page_content="content", metadata={"source": "/path/to/document.pdf"}),
+            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.txt"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["document.pdf", "file.txt"]
+    
+    def test_respects_max_docs_parameter(self):
+        """Test that only first max_docs filenames are extracted."""
+        docs = [
+            Document(page_content="content", metadata={"document_name": f"file{i}.pdf"})
+            for i in range(10)
+        ]
+        result = extract_kb_filenames(docs, max_docs=3)
+        assert len(result) == 3
+        assert result == ["file0.pdf", "file1.pdf", "file2.pdf"]
+    
+    def test_default_max_docs_is_three(self):
+        """Test that default max_docs is 3."""
+        docs = [
+            Document(page_content="content", metadata={"document_name": f"file{i}.pdf"})
+            for i in range(10)
+        ]
+        result = extract_kb_filenames(docs)
+        assert len(result) == 3
+    
+    def test_skips_documents_without_metadata(self):
+        """Test that documents without metadata attribute are skipped."""
+        # Create a simple object without metadata attribute
+        class DocWithoutMetadata:
+            pass
+        mock_doc = DocWithoutMetadata()
+        
+        docs = [
+            mock_doc,
+            Document(page_content="content", metadata={"document_name": "file1.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["file1.pdf"]
+    
+    def test_skips_documents_with_empty_metadata(self):
+        """Test that documents with empty metadata are skipped."""
+        docs = [
+            Document(page_content="content", metadata={}),
+            Document(page_content="content", metadata={"document_name": "file1.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["file1.pdf"]
+    
+    def test_removes_duplicate_filenames(self):
+        """Test that duplicate filenames are not included."""
+        docs = [
+            Document(page_content="content1", metadata={"document_name": "same.pdf"}),
+            Document(page_content="content2", metadata={"document_name": "same.pdf"}),
+            Document(page_content="content3", metadata={"document_name": "different.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["same.pdf", "different.pdf"]
+        assert len(result) == 2
+    
+    def test_priority_order_document_name_over_others(self):
+        """Test that document_name field has priority over other fields."""
+        docs = [
+            Document(page_content="content", metadata={
+                "document_name": "priority.pdf",
+                "file_name": "secondary.pdf",
+                "filename": "tertiary.pdf",
+                "source": "/path/fallback.pdf"
+            }),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["priority.pdf"]
+    
+    def test_priority_order_file_name_over_filename(self):
+        """Test that file_name field has priority over filename."""
+        docs = [
+            Document(page_content="content", metadata={
+                "file_name": "second.pdf",
+                "filename": "third.pdf",
+                "source": "/path/fourth.pdf"
+            }),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["second.pdf"]
+    
+    def test_handles_none_values_in_metadata_fields(self):
+        """Test that None values in metadata fields are skipped."""
+        docs = [
+            Document(page_content="content", metadata={
+                "document_name": None,
+                "file_name": None,
+                "filename": "valid.pdf"
+            }),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["valid.pdf"]
+    
+    def test_handles_empty_string_in_metadata_fields(self):
+        """Test that empty strings in metadata fields are skipped."""
+        docs = [
+            Document(page_content="content", metadata={
+                "document_name": "",
+                "file_name": "",
+                "source": "/path/valid.pdf"
+            }),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["valid.pdf"]
+    
+    def test_returns_none_when_no_filenames_found(self):
+        """Test that None is returned when no filenames can be extracted."""
+        docs = [
+            Document(page_content="content", metadata={"random_field": "value"}),
+            Document(page_content="content", metadata={"other_field": "data"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result is None
+    
+    def test_handles_mixed_document_types_with_metadata(self):
+        """Test extraction from documents with various metadata configurations."""
+        docs = [
+            Document(page_content="c1", metadata={"document_name": "file1.pdf"}),
+            Document(page_content="c2", metadata={"file_name": "file2.docx"}),
+            Document(page_content="c3", metadata={"source": "/path/file3.txt"}),
+        ]
+        result = extract_kb_filenames(docs)
+        assert result == ["file1.pdf", "file2.docx", "file3.txt"]
+    
+    @patch('src.utils.eval.logger')
+    def test_logs_extraction_progress(self, mock_logger):
+        """Test that extraction progress is logged."""
+        docs = [
+            Document(page_content="content", metadata={"document_name": "file1.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        # Should have info log calls for successful extraction
+        assert mock_logger.info.call_count >= 2
+    
+    @patch('src.utils.eval.logger')
+    def test_handles_exception_in_source_path_extraction(self, mock_logger):
+        """Test that exceptions during source path extraction are handled gracefully."""
+        docs = [
+            Document(page_content="content", metadata={"source": None}),  # Will cause exception
+            Document(page_content="content", metadata={"document_name": "file1.pdf"}),
+        ]
+        result = extract_kb_filenames(docs)
+        # Should still extract the valid filename
+        assert result == ["file1.pdf"]
+    
+    def test_all_filename_field_variations(self):
+        """Test all supported filename field variations in priority order."""
+        # Test each field individually works
+        test_cases = [
+            ({"document_name": "doc1.pdf"}, "doc1.pdf"),
+            ({"file_name": "doc2.pdf"}, "doc2.pdf"),
+            ({"filename": "doc3.pdf"}, "doc3.pdf"),
+            ({"document": "doc4.pdf"}, "doc4.pdf"),
+            ({"file": "doc5.pdf"}, "doc5.pdf"),
+            ({"name": "doc6.pdf"}, "doc6.pdf"),
+        ]
+        
+        for metadata, expected_filename in test_cases:
+            docs = [Document(page_content="content", metadata=metadata)]
+            result = extract_kb_filenames(docs)
+            assert result == [expected_filename], f"Failed for metadata: {metadata}"

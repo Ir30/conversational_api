@@ -373,3 +373,69 @@ def eval_reason(query, retrieval_context, llm_output):
         traceback.print_exc()
         return 0, "Evaluator API Break", None
 
+def extract_kb_filenames(retriever_response, max_docs=3):
+    """
+    Extract filenames from the first N retrieved documents.
+    Based on logic from trial_metadata_fetch.py for consistent filename extraction.
+    
+    Args:
+        retriever_response: List of LangChain Document objects from retrieval
+        max_docs: Maximum number of filenames to extract (default: 3)
+        
+    Returns:
+        list: Up to max_docs filenames, e.g. ["document1.pdf", "document2.pdf"]
+              Returns None if no documents or no filenames found
+    """
+    try:
+        if not retriever_response:
+            logger.debug("[EVAL] Empty retriever response, no KB filenames to extract")
+            return None
+        
+        filenames = []
+        logger.info(f"[EVAL] Extracting KB filenames from {len(retriever_response)} documents (max: {max_docs})")
+        
+        # Process only the first max_docs documents
+        for idx, doc in enumerate(retriever_response[:max_docs]):
+            if not hasattr(doc, 'metadata'):
+                logger.debug(f"[EVAL] Document {idx} has no metadata attribute")
+                continue
+                
+            metadata = doc.metadata if isinstance(doc.metadata, dict) else {}
+            if not metadata:
+                logger.debug(f"[EVAL] Document {idx} has empty metadata")
+                continue
+            
+            filename = None
+            
+            # Priority order for filename fields (same as trial_metadata_fetch.py)
+            filename_fields = ['document_name', 'file_name', 'filename', 'document', 'file', 'name']
+            
+            for field in filename_fields:
+                if field in metadata and metadata[field]:
+                    filename = metadata[field]
+                    logger.debug(f"[EVAL] Found filename in field '{field}': {filename}")
+                    break
+            
+            # Fallback: extract filename from 'source' path if not found above
+            if not filename and 'source' in metadata and metadata['source']:
+                try:
+                    filename = os.path.basename(metadata['source'])
+                    logger.debug(f"[EVAL] Extracted filename from source path: {filename}")
+                except Exception as e:
+                    logger.warning(f"[EVAL] Error extracting filename from source: {e}")
+            
+            # Add to list if filename found and not already in list
+            if filename and filename not in filenames:
+                filenames.append(filename)
+                logger.info(f"[EVAL] KB filename {len(filenames)}: {filename}")
+        
+        if filenames:
+            logger.info(f"[EVAL] Successfully extracted {len(filenames)} KB filenames: {filenames}")
+            return filenames
+        else:
+            logger.info("[EVAL] No KB filenames found in retrieved documents")
+            return None
+        
+    except Exception as e:
+        logger.error(f"[EVAL] Error extracting KB filenames: {e}", exc_info=True)
+        return None
