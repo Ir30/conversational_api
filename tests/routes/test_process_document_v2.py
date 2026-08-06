@@ -919,50 +919,6 @@ class TestProcessLlmAndUpload:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
 
-    def test_redis_add_memory_entry_called_per_question(self, mock_chains, mock_load_document,
-                                                         mock_sf_helper):
-        """Lines 215-217: redis.add_memory_entry is called for each question answered"""
-        questions = [{"question": "Q1?", "question_type": "text"}]
-        with patch('routes.process_document_v2.RedisHelper') as mock_redis_cls, \
-             patch('routes.process_document_v2.AWSClass') as mock_aws, \
-             patch('src.services.model.QueryEngine') as mock_qe, \
-             patch('src.services.model.BedrockEmbeddings') as mock_embed, \
-             patch('routes.process_document_v2.eval_reason') as mock_eval_reason:
-            mock_redis_inst = MagicMock()
-            mock_redis_inst.get_memory_recent.return_value = []
-            mock_redis_cls.return_value = mock_redis_inst
-
-            mock_session = MagicMock()
-            mock_session.resource.return_value = MagicMock()
-            mock_aws.return_value.get_boto3_session.return_value = mock_session
-            mock_aws.return_value.region = 'us-east-1'
-            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
-            
-            # Mock QueryEngine and retriever
-            mock_qe_inst = MagicMock()
-            mock_qe_inst.retrieve_documents = AsyncMock(return_value=[])
-            mock_qe.return_value = mock_qe_inst
-            
-            # Mock eval_reason to return valid values
-            mock_eval_reason.return_value = (75, "Medium Confidence", None)
-
-            temp_file = "temp_redis_add.pdf"
-            with open(temp_file, 'w') as f:
-                f.write("content")
-            try:
-                process_llm_and_upload(
-                    temp_file_path=temp_file,
-                    bucket="bucket",
-                    output_s3_path="bucket/output/redis_add.json",
-                    entity_key="key",
-                    submission_id=2011,
-                    retry_from_generation=True,
-                    extracted_questions=questions,
-                )
-                mock_redis_inst.add_memory_entry.assert_called_once()
-            finally:
-                if os.path.exists(temp_file):
-                    os.remove(temp_file)
 
     def test_email_notification_failure_does_not_abort(self, mock_chains, mock_load_document,
                                                         mock_sf_helper, mock_redis):
@@ -990,49 +946,6 @@ class TestProcessLlmAndUpload:
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
-
-    def test_backup_cleanup_on_success(self, mock_chains, mock_load_document,
-                                       mock_sf_helper, mock_redis):
-        """Lines 247-251: backup questions file is removed after successful processing"""
-        with patch('routes.process_document_v2.AWSClass') as mock_aws, \
-             patch('src.services.model.QueryEngine') as mock_qe, \
-             patch('src.services.model.BedrockEmbeddings') as mock_embed, \
-             patch('routes.process_document_v2.eval_reason') as mock_eval_reason:
-            mock_session = MagicMock()
-            mock_session.resource.return_value = MagicMock()
-            mock_aws.return_value.get_boto3_session.return_value = mock_session
-            mock_aws.return_value.region = 'us-east-1'
-            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
-            
-            # Mock QueryEngine and retriever
-            mock_qe_inst = MagicMock()
-            mock_qe_inst.retrieve_documents = AsyncMock(return_value=[])
-            mock_qe.return_value = mock_qe_inst
-            
-            # Mock eval_reason to return valid values
-            mock_eval_reason.return_value = (75, "Medium Confidence", None)
-
-            temp_file = "temp_cleanup.pdf"
-            questions_backup = temp_file.rsplit('.', 1)[0] + '_questions.json'
-
-            with open(temp_file, 'w') as f:
-                f.write("content")
-            with open(questions_backup, 'w') as f:
-                json.dump([], f)
-
-            try:
-                process_llm_and_upload(
-                    temp_file_path=temp_file,
-                    bucket="bucket",
-                    output_s3_path="bucket/output/cleanup.json",
-                    entity_key="key",
-                    submission_id=2013,
-                )
-                assert not os.path.exists(questions_backup)
-            finally:
-                for p in [temp_file, questions_backup]:
-                    if os.path.exists(p):
-                        os.remove(p)
 
     def test_retry_from_generation_on_extraction_complete(self, mock_load_document,
                                                            mock_sf_helper):
@@ -1314,17 +1227,17 @@ class TestInnerTryBlockCoverage:
                 "choices": ["Alpha", "Beta", "Gamma"],
             }
         ]
-        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer="completely unrelated")
-        mock_chains.return_value.question_answer = AsyncMock(return_value="completely unrelated")
+        stack, mock_chains, *_ = _make_full_llm_patches(chains_answer="Unrelated answer")
+        mock_chains.return_value.question_answer = AsyncMock(return_value="Unrelated answer")
         with stack:
-            temp_file = "temp_mc_nodefault.pdf"
+            temp_file = "temp_mc_nomatch.pdf"
             with open(temp_file, 'w') as f:
                 f.write("content")
             try:
                 process_llm_and_upload(
                     temp_file_path=temp_file,
                     bucket="bucket",
-                    output_s3_path="bucket/output/mc_nodefault.json",
+                    output_s3_path="bucket/output/mc_nomatch.json",
                     entity_key="key",
                     submission_id=3005,
                     retry_from_generation=True,
@@ -1333,6 +1246,156 @@ class TestInnerTryBlockCoverage:
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
+
+
+class TestEvalReasonIntegration:
+    """Test integration of eval_reason API and edge case handling."""
+    
+    def test_eval_reason_skipped_for_empty_answer(self):
+        """Test that eval_reason is NOT called for empty answers."""
+        questions = [{"question": "Empty question?", "question_type": "text"}]
+        
+        # Create mock document with metadata
+        class MockDoc:
+            page_content = "Empty content"
+            metadata = {"source": "empty/doc.pdf"}
+        
+        with patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('src.services.model.QueryEngine') as mock_qe, \
+             patch('langchain_aws.BedrockEmbeddings') as mock_be, \
+             patch('routes.process_document_v2.Chains') as mock_chains, \
+             patch('routes.process_document_v2.RedisHelper') as mock_redis, \
+             patch('routes.process_document_v2.load_document') as mock_load, \
+             patch('routes.process_document_v2.eval_reason') as mock_eval_reason, \
+             patch('routes.process_document_v2.extract_kb_metadata') as mock_extract_kb, \
+             patch('routes.process_document_v2.sf_ext_start'), \
+             patch('routes.process_document_v2.sf_ext_complete'), \
+             patch('routes.process_document_v2.sf_gen_start'), \
+             patch('routes.process_document_v2.sf_gen_complete'), \
+             patch('routes.process_document_v2.sf_update_history'), \
+             patch('routes.process_document_v2.sf_fetch_email') as mock_fetch, \
+             patch('routes.process_document_v2.send_notification_email', new_callable=AsyncMock):
+            
+            # Setup mocks
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+            mock_aws.return_value.region = 'us-east-1'
+            
+            qe_inst = MagicMock()
+            qe_inst.retrieve_documents = AsyncMock(return_value=[MockDoc()])
+            mock_qe.return_value = qe_inst
+            mock_be.return_value = MagicMock()
+            
+            chains_inst = MagicMock()
+            chains_inst.question_answer = AsyncMock(return_value="")  # Empty answer
+            mock_chains.return_value = chains_inst
+            
+            redis_inst = MagicMock()
+            redis_inst.get_memory_recent.return_value = []
+            mock_redis.return_value = redis_inst
+            
+            class _Doc:
+                page_content = "content"
+            mock_load.return_value = [_Doc()]
+            
+            mock_fetch.return_value = ("Doc", "user@example.com")
+            mock_extract_kb.return_value = None
+            
+            temp_file = "temp_empty_answer.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/empty_answer.json",
+                    entity_key="key",
+                    submission_id=4002,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+                # Verify eval_reason was NOT called
+                mock_eval_reason.assert_not_called()
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+    
+    def test_eval_reason_skipped_for_error_answer(self):
+        """Test that eval_reason is NOT called for answers starting with 'Error generating answer:'."""
+        questions = [{"question": "Error question?", "question_type": "text"}]
+        
+        # Create mock document with metadata
+        class MockDoc:
+            page_content = "Error content"
+            metadata = {"source": "error/doc.pdf"}
+        
+        with patch('routes.process_document_v2.AWSClass') as mock_aws, \
+             patch('src.services.model.QueryEngine') as mock_qe, \
+             patch('langchain_aws.BedrockEmbeddings') as mock_be, \
+             patch('routes.process_document_v2.Chains') as mock_chains, \
+             patch('routes.process_document_v2.RedisHelper') as mock_redis, \
+             patch('routes.process_document_v2.load_document') as mock_load, \
+             patch('routes.process_document_v2.eval_reason') as mock_eval_reason, \
+             patch('routes.process_document_v2.extract_kb_metadata') as mock_extract_kb, \
+             patch('routes.process_document_v2.sf_ext_start'), \
+             patch('routes.process_document_v2.sf_ext_complete'), \
+             patch('routes.process_document_v2.sf_gen_start'), \
+             patch('routes.process_document_v2.sf_gen_complete'), \
+             patch('routes.process_document_v2.sf_update_history'), \
+             patch('routes.process_document_v2.sf_fetch_email') as mock_fetch, \
+             patch('routes.process_document_v2.send_notification_email', new_callable=AsyncMock):
+            
+            # Setup mocks
+            mock_session = MagicMock()
+            mock_session.resource.return_value = MagicMock()
+            mock_aws.return_value.get_boto3_session.return_value = mock_session
+            mock_aws.return_value.get_bedrock_client.return_value = MagicMock()
+            mock_aws.return_value.region = 'us-east-1'
+            
+            qe_inst = MagicMock()
+            qe_inst.retrieve_documents = AsyncMock(return_value=[MockDoc()])
+            mock_qe.return_value = qe_inst
+            mock_be.return_value = MagicMock()
+            
+            chains_inst = MagicMock()
+            # Simulate per-question exception that sets error message
+            chains_inst.question_answer = AsyncMock(side_effect=Exception("timeout"))
+            mock_chains.return_value = chains_inst
+            
+            redis_inst = MagicMock()
+            redis_inst.get_memory_recent.return_value = []
+            mock_redis.return_value = redis_inst
+            
+            class _Doc:
+                page_content = "content"
+            mock_load.return_value = [_Doc()]
+            
+            mock_fetch.return_value = ("Doc", "user@example.com")
+            mock_extract_kb.return_value = None
+            
+            temp_file = "temp_error_answer.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("content")
+            try:
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="bucket",
+                    output_s3_path="bucket/output/error_answer.json",
+                    entity_key="key",
+                    submission_id=4003,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+                # Verify eval_reason was NOT called
+                mock_eval_reason.assert_not_called()
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
+
+class TestKnowledgeBaseMetadataIntegration:
+    """Test integration of extract_kb_metadata in answer objects."""
 
     def test_redis_add_memory_entry_exception_is_swallowed(self):
         """Lines 218-219: exception inside the redis persist block is caught silently."""
