@@ -439,3 +439,59 @@ def extract_kb_filenames(retriever_response, max_docs=3):
     except Exception as e:
         logger.error(f"[EVAL] Error extracting KB filenames: {e}", exc_info=True)
         return None
+
+def extract_kb_metadata(retriever_response, max_docs=3):
+    """
+    Extract S3 paths and filenames from retrieved documents.
+    
+    Args:
+        retriever_response: List of LangChain Document objects from retrieval
+        max_docs: Maximum number of documents to extract metadata from (default: 3)
+        
+    Returns:
+        list: Up to max_docs metadata dicts with s3_path and filename
+              e.g., [{"s3_path": "path/to/doc.pdf", "filename": "doc.pdf"}]
+              Returns None if no documents or no metadata found
+    """
+    try:
+        if not retriever_response:
+            logger.debug("[EVAL] Empty retriever response, no KB metadata to extract")
+            return None
+        
+        metadata_list = []
+        logger.info(f"[EVAL] Extracting KB metadata from {len(retriever_response)} documents (max: {max_docs})")
+        
+        # Process only the first max_docs documents
+        for idx, doc in enumerate(retriever_response[:max_docs]):
+            if not hasattr(doc, 'metadata'):
+                logger.debug(f"[EVAL] Document {idx} has no metadata attribute")
+                continue
+                
+            metadata = doc.metadata if isinstance(doc.metadata, dict) else {}
+            if not metadata:
+                logger.debug(f"[EVAL] Document {idx} has empty metadata")
+                continue
+            
+            # Get the source (full S3 path/key)
+            s3_path = metadata.get('source', '')
+            
+            if s3_path:
+                # Extract filename from S3 path (last part after final /)
+                filename = os.path.basename(s3_path)
+                
+                metadata_list.append({
+                    "s3_path": s3_path,
+                    "filename": filename
+                })
+                logger.info(f"[EVAL] KB metadata {len(metadata_list)}: {filename} from {s3_path}")
+        
+        if metadata_list:
+            logger.info(f"[EVAL] Successfully extracted {len(metadata_list)} KB metadata entries")
+            return metadata_list
+        else:
+            logger.info("[EVAL] No KB metadata found in retrieved documents")
+            return None
+        
+    except Exception as e:
+        logger.error(f"[EVAL] Error extracting KB metadata: {e}", exc_info=True)
+        return None
