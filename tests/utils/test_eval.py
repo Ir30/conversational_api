@@ -999,3 +999,172 @@ class TestExtractKBFilenames:
             docs = [Document(page_content="content", metadata=metadata)]
             result = extract_kb_filenames(docs)
             assert result == [expected_filename], f"Failed for metadata: {metadata}"
+
+
+class TestExtractKBMetadata:
+    """Test knowledge base metadata extraction (S3 paths and filenames) from retrieved documents."""
+    
+    def test_empty_retriever_response_returns_none(self):
+        """Test that empty retriever response returns None."""
+        from src.utils.eval import extract_kb_metadata
+        result = extract_kb_metadata([])
+        assert result is None
+    
+    def test_none_retriever_response_returns_none(self):
+        """Test that None retriever response returns None."""
+        from src.utils.eval import extract_kb_metadata
+        result = extract_kb_metadata(None)
+        assert result is None
+    
+    def test_extract_s3_path_and_filename(self):
+        """Test extraction of S3 path and filename from source field."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": "s3://bucket/path/to/file1.pdf"}),
+            Document(page_content="content", metadata={"source": "bucket/docs/file2.docx"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert result == [
+            {"s3_path": "s3://bucket/path/to/file1.pdf", "filename": "file1.pdf"},
+            {"s3_path": "bucket/docs/file2.docx", "filename": "file2.docx"}
+        ]
+    
+    def test_extract_filename_from_s3_path(self):
+        """Test that filename is correctly extracted from S3 path."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": "/long/path/to/document.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert result == [{"s3_path": "/long/path/to/document.pdf", "filename": "document.pdf"}]
+    
+    def test_respects_max_docs_parameter(self):
+        """Test that only first max_docs metadata entries are extracted."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": f"path/file{i}.pdf"})
+            for i in range(10)
+        ]
+        result = extract_kb_metadata(docs, max_docs=3)
+        assert len(result) == 3
+        assert result[0]["filename"] == "file0.pdf"
+        assert result[2]["filename"] == "file2.pdf"
+    
+    def test_default_max_docs_is_three(self):
+        """Test that default max_docs is 3."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": f"path/file{i}.pdf"})
+            for i in range(10)
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 3
+    
+    def test_skips_documents_without_metadata(self):
+        """Test that documents without metadata attribute are skipped."""
+        from src.utils.eval import extract_kb_metadata
+        class DocWithoutMetadata:
+            pass
+        mock_doc = DocWithoutMetadata()
+        
+        docs = [
+            mock_doc,
+            Document(page_content="content", metadata={"source": "path/file1.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 1
+        assert result[0]["filename"] == "file1.pdf"
+    
+    def test_skips_documents_with_empty_metadata(self):
+        """Test that documents with empty metadata are skipped."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={}),
+            Document(page_content="content", metadata={"source": "path/file1.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 1
+        assert result[0]["filename"] == "file1.pdf"
+    
+    def test_skips_documents_without_source_field(self):
+        """Test that documents without source field in metadata are skipped."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"other_field": "value"}),
+            Document(page_content="content", metadata={"source": "path/file1.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 1
+        assert result[0]["s3_path"] == "path/file1.pdf"
+    
+    def test_skips_documents_with_empty_source(self):
+        """Test that documents with empty source field are skipped."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": ""}),
+            Document(page_content="content", metadata={"source": "path/file1.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 1
+    
+    def test_returns_none_when_no_metadata_found(self):
+        """Test that None is returned when no metadata can be extracted."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"random_field": "value"}),
+            Document(page_content="content", metadata={"other_field": "data"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert result is None
+    
+    def test_handles_various_s3_path_formats(self):
+        """Test extraction from different S3 path formats."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="c1", metadata={"source": "s3://bucket/file1.pdf"}),
+            Document(page_content="c2", metadata={"source": "bucket/folder/file2.docx"}),
+            Document(page_content="c3", metadata={"source": "/absolute/path/file3.txt"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert len(result) == 3
+        assert result[0]["s3_path"] == "s3://bucket/file1.pdf"
+        assert result[0]["filename"] == "file1.pdf"
+        assert result[1]["filename"] == "file2.docx"
+        assert result[2]["filename"] == "file3.txt"
+    
+    def test_handles_windows_style_paths(self):
+        """Test extraction from Windows-style paths."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        assert result[0]["filename"] == "file.pdf"
+        assert "C:\\Users\\docs\\file.pdf" in result[0]["s3_path"]
+    
+    @patch('src.utils.eval.logger')
+    def test_logs_extraction_progress(self, mock_logger):
+        """Test that extraction progress is logged."""
+        from src.utils.eval import extract_kb_metadata
+        docs = [
+            Document(page_content="content", metadata={"source": "path/file1.pdf"}),
+        ]
+        result = extract_kb_metadata(docs)
+        # Should have info log calls for successful extraction
+        assert mock_logger.info.call_count >= 2
+    
+    @patch('src.utils.eval.logger')
+    def test_handles_exception_gracefully(self, mock_logger):
+        """Test that exceptions are handled gracefully and return None."""
+        from src.utils.eval import extract_kb_metadata
+        # Create a document that will cause an exception during processing
+        class BadDoc:
+            @property
+            def metadata(self):
+                raise RuntimeError("metadata access failed")
+        
+        docs = [BadDoc()]
+        result = extract_kb_metadata(docs)
+        # Should return None and log error
+        assert result is None
+        assert mock_logger.error.called
