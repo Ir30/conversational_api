@@ -476,8 +476,12 @@ def extract_kb_metadata(retriever_response, max_docs=3):
             s3_path = metadata.get('source', '')
             
             if s3_path:
-                # Extract filename from S3 path (last part after final /)
-                filename = os.path.basename(s3_path)
+                # For wiki docs, use the 'filename' field which contains the Confluence URL
+                # For other docs, extract filename from S3 path
+                filename = metadata.get('filename')
+                if not filename:
+                    # Fallback: Extract filename from S3 path (last part after final /)
+                    filename = os.path.basename(s3_path)
                 
                 metadata_list.append({
                     "s3_path": s3_path,
