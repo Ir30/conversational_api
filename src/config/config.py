@@ -2,15 +2,15 @@ import os
 import re
 
 #for dev env
-# from dotenv import load_dotenv
-# load_dotenv('./src/config/dev.env')
+from dotenv import load_dotenv
+load_dotenv('./src/config/dev.env')
 
 env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:PORT', 'OPENSEARCH:HOST',
                     'INDEX_NAME', 'ENV', 'SERVICE', 'BEDROCK_URL_ENDPOINT','BEDROCK_GUARDRAIL_ID','BEDROCK_GUARDRAIL_VERSION','RETRIEVED_DOCUMENT_SIZE',
                     'BEDROCK_HAIKU_4_5_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
                     'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH',
                     'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR',
-                    'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','EVAL_API_PATH','TOKEN_EXPIRY']
+                    'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','TOKEN_EXPIRY','EVAL_API_URL']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -66,5 +66,5 @@ from_addr = env_variable['FROM_ADDR']
 eval_app_id = env_variable['EVAL_APP_ID']
 eval_vault_path = env_variable['EVAL_VAULT_PATH']
 eval_token_url = env_variable['EVAL_TOKEN_URL']
-eval_api_path = env_variable['EVAL_API_PATH']
 token_expiry = int(env_variable['TOKEN_EXPIRY'])
+eval_api_url = env_variable['EVAL_API_URL']

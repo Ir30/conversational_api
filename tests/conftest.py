@@ -52,7 +52,7 @@ _TEST_ENV_VARS = {
     'EVAL_APP_ID': 'test-eval-app',
     'EVAL_VAULT_PATH': 'test/eval',
     'EVAL_TOKEN_URL': 'http://localhost:8000/token',
-    'EVAL_API_PATH': '/test/eval',
+    'EVAL_API_URL': 'http://localhost:8000/test/eval/eval_reason',
     'TOKEN_EXPIRY': '55',
 }
 os.environ.update(_TEST_ENV_VARS)
