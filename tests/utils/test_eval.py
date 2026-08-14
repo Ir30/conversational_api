@@ -539,11 +539,13 @@ class TestDetermineReasonExtra:
 # Additional coverage: eval_context_relevancy (lines 67-107)
 # ---------------------------------------------------------------------------
 
-def _mock_cfg(mock_cfg):
+def _mock_cfg(mock_cfg, env='test'):
+    """Helper to mock config with environment support."""
     mock_cfg.eval_app_id = "test_app"
     mock_cfg.eval_vault_path = "test/vault"
     mock_cfg.eval_token_url = "https://example.com/token/v1"
-    mock_cfg.eval_api_path = "/api/v1"
+    mock_cfg.eval_api_url = "https://example.com/api/v1/eval_reason"
+    mock_cfg.env = env
 
 
 class TestEvalContextRelevancyFull:
@@ -594,7 +596,7 @@ class TestEvalContextRelevancyFull:
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
     def test_url_constructed_correctly(self, mock_token_gen, mock_post, mock_cfg):
-        """Line 86: URL replaces /token/v1 and appends eval_api_path + /eval_context."""
+        """Line 89: URL uses eval_api_url and replaces /eval_reason with /eval_context."""
         _mock_cfg(mock_cfg)
         mock_token_gen.return_value.get_app_access_token.return_value = "tok"
         resp = MagicMock()
@@ -605,8 +607,7 @@ class TestEvalContextRelevancyFull:
         eval_context_relevancy("q", [])
 
         called_url = mock_post.call_args[0][0]
-        assert "/token/v1" not in called_url
-        assert "/api/v1/eval_context" in called_url
+        assert called_url == "https://example.com/api/v1/eval_context"
 
 
 # ---------------------------------------------------------------------------
@@ -741,7 +742,7 @@ class TestEvalReason:
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
     def test_url_constructed_correctly(self, mock_token_gen, mock_post, mock_cfg):
-        """Line 344: URL ends with /eval_reason."""
+        """Line 352: URL uses eval_api_url directly for /eval_reason."""
         _mock_cfg(mock_cfg)
         mock_token_gen.return_value.get_app_access_token.return_value = "tok"
         resp = MagicMock()
@@ -752,8 +753,7 @@ class TestEvalReason:
         eval_reason("q", [], "a")
 
         called_url = mock_post.call_args[0][0]
-        assert called_url.endswith("/eval_reason")
-        assert "/token/v1" not in called_url
+        assert called_url == "https://example.com/api/v1/eval_reason"
 
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
@@ -1168,3 +1168,295 @@ class TestExtractKBMetadata:
         # Should return None and log error
         assert result is None
         assert mock_logger.error.called
+
+
+# ---------------------------------------------------------------------------
+# Environment-based Authentication Tests
+# ---------------------------------------------------------------------------
+
+class TestEnvironmentBasedAuthentication:
+    """Test environment-based authentication logic for eval functions."""
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_context_relevancy_uses_token_for_test_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy uses token authentication for 'test' environment."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "test_token"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [8, 5, 3]}}"
+        mock_post.return_value = resp
+        
+        eval_context_relevancy("test query", ["context"])
+        
+        # Verify token was generated
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        
+        # Verify Authorization header was included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer test_token"
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_context_relevancy_uses_token_for_accp_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy uses token authentication for 'accp' environment."""
+        _mock_cfg(mock_cfg, env='accp')
+        mock_token_gen.return_value.get_app_access_token.return_value = "accp_token"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [7, 6, 5]}}"
+        mock_post.return_value = resp
+        
+        eval_context_relevancy("accp query", ["context"])
+        
+        # Verify token was generated
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        
+        # Verify Authorization header was included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer accp_token"
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_context_relevancy_skips_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy skips token generation for 'uat' environment (ALB routing)."""
+        _mock_cfg(mock_cfg, env='uat')
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [9, 8, 7]}}"
+        mock_post.return_value = resp
+        
+        eval_context_relevancy("uat query", ["context"])
+        
+        # Verify token was NOT generated
+        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        
+        # Verify Authorization header was NOT included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" not in kwargs['headers']
+        assert "Content-Type" in kwargs['headers']
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_context_relevancy_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy skips token generation for 'prod' environment (ALB routing)."""
+        _mock_cfg(mock_cfg, env='prod')
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [10, 9, 8]}}"
+        mock_post.return_value = resp
+        
+        eval_context_relevancy("prod query", ["context"])
+        
+        # Verify token was NOT generated
+        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        
+        # Verify Authorization header was NOT included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" not in kwargs['headers']
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_faithful_answer_uses_token_for_test_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_faithful_answer uses token authentication for 'test' environment."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "test_token"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 9}, 'faithfulness': {'score': [8, 7, 9]}}"
+        mock_post.return_value = resp
+        
+        eval_faithful_answer("query", ["context"], "answer")
+        
+        # Verify token was generated
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        
+        # Verify Authorization header was included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer test_token"
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_faithful_answer_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_faithful_answer skips token generation for 'prod' environment."""
+        _mock_cfg(mock_cfg, env='prod')
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 10}, 'faithfulness': {'score': [9, 9, 10]}}"
+        mock_post.return_value = resp
+        
+        eval_faithful_answer("query", ["context"], "answer")
+        
+        # Verify token was NOT generated
+        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        
+        # Verify Authorization header was NOT included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" not in kwargs['headers']
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_reason_uses_token_for_test_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason uses token authentication for 'test' environment."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "test_token"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "confidence_score": 85,
+            "reason_code": "High Confidence",
+            "user_message": "Great answer!"
+        }
+        mock_post.return_value = resp
+        
+        eval_reason("query", ["context"], "answer")
+        
+        # Verify token was generated
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        
+        # Verify Authorization header was included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer test_token"
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_reason_uses_token_for_accp_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason uses token authentication for 'accp' environment."""
+        _mock_cfg(mock_cfg, env='accp')
+        mock_token_gen.return_value.get_app_access_token.return_value = "accp_token"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "confidence_score": 75,
+            "reason_code": "Medium Confidence",
+            "user_message": None
+        }
+        mock_post.return_value = resp
+        
+        eval_reason("query", ["context"], "answer")
+        
+        # Verify token was generated
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        
+        # Verify Authorization header was included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer accp_token"
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_reason_skips_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason skips token generation for 'uat' environment."""
+        _mock_cfg(mock_cfg, env='uat')
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "confidence_score": 90,
+            "reason_code": "High Confidence",
+            "user_message": None
+        }
+        mock_post.return_value = resp
+        
+        eval_reason("query", ["context"], "answer")
+        
+        # Verify token was NOT generated
+        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        
+        # Verify Authorization header was NOT included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" not in kwargs['headers']
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_reason_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason skips token generation for 'prod' environment."""
+        _mock_cfg(mock_cfg, env='prod')
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "confidence_score": 95,
+            "reason_code": "High Confidence",
+            "user_message": "Excellent!"
+        }
+        mock_post.return_value = resp
+        
+        eval_reason("query", ["context"], "answer")
+        
+        # Verify token was NOT generated
+        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        
+        # Verify Authorization header was NOT included
+        _, kwargs = mock_post.call_args
+        assert "Authorization" not in kwargs['headers']
+
+
+class TestURLConstruction:
+    """Test URL construction with new eval_api_url configuration."""
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_context_relevancy_url_replacement(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy correctly replaces /eval_reason with /eval_context."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'context_relevancy': {'score': [8]}}"
+        mock_post.return_value = resp
+        
+        eval_context_relevancy("q", ["ctx"])
+        
+        called_url = mock_post.call_args[0][0]
+        assert called_url == "https://example.com/api/v1/eval_context"
+        assert "/eval_reason" not in called_url
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_faithful_answer_url_replacement(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_faithful_answer correctly replaces /eval_reason with /eval_faithful_answer_score."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 8}, 'faithfulness': {'score': [7]}}"
+        mock_post.return_value = resp
+        
+        eval_faithful_answer("q", ["ctx"], "ans")
+        
+        called_url = mock_post.call_args[0][0]
+        assert called_url == "https://example.com/api/v1/eval_faithful_answer_score"
+        assert "/eval_reason" not in called_url
+    
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_reason_uses_url_directly(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason uses eval_api_url directly without replacement."""
+        _mock_cfg(mock_cfg, env='test')
+        mock_token_gen.return_value.get_app_access_token.return_value = "tok"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"confidence_score": 85, "reason_code": "High", "user_message": None}
+        mock_post.return_value = resp
+        
+        eval_reason("q", ["ctx"], "ans")
+        
+        called_url = mock_post.call_args[0][0]
+        assert called_url == "https://example.com/api/v1/eval_reason"
