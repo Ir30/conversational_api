@@ -69,21 +69,24 @@ def eval_context_relevancy(query, ret_contexts):
             "retrieval_context": serialized_contexts
         }
         
-        # Generate access token
-        generate_token = GenerateToken()
-        access_token = generate_token.get_app_access_token(
-            config.eval_app_id,
-            config.eval_vault_path
-        )
-        logger.info(f"[EVAL] Token obtained successfully for context relevancy evaluation")
+        # Environment-based authentication logic
+        headers = {"Content-Type": "application/json"}
         
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json"
-        }
+        # For test/accp: generate token and add to headers
+        if config.env in ['test', 'accp']:
+            generate_token = GenerateToken()
+            access_token = generate_token.get_app_access_token(
+                config.eval_app_id,
+                config.eval_vault_path
+            )
+            headers["Authorization"] = f"Bearer {access_token}"
+            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
+        else:
+            # For uat/prod: no token needed (ALB handles routing)
+            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
         
-        # Call evaluator API endpoint
-        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_context"
+        # Use the configured EVAL_API_URL and replace endpoint
+        url = config.eval_api_url.replace('/eval_reason', '/eval_context')
         logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(
@@ -135,21 +138,24 @@ def eval_faithful_answer(query, ret_contexts, response):
         payload_size = len(json.dumps(req_obj))
         logger.info(f"[EVAL] Payload size: {payload_size} bytes")
         
-        # Generate access token
-        generate_token = GenerateToken()
-        access_token = generate_token.get_app_access_token(
-            config.eval_app_id,
-            config.eval_vault_path
-        )
-        logger.info(f"[EVAL] Token obtained successfully for faithful answer evaluation")
+        # Environment-based authentication logic
+        headers = {"Content-Type": "application/json"}
         
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json"
-        }
+        # For test/accp: generate token and add to headers
+        if config.env in ['test', 'accp']:
+            generate_token = GenerateToken()
+            access_token = generate_token.get_app_access_token(
+                config.eval_app_id,
+                config.eval_vault_path
+            )
+            headers["Authorization"] = f"Bearer {access_token}"
+            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
+        else:
+            # For uat/prod: no token needed (ALB handles routing)
+            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
         
-        # Call evaluator API endpoint
-        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_faithful_answer_score"
+        # Use the configured EVAL_API_URL and replace endpoint
+        url = config.eval_api_url.replace('/eval_reason', '/eval_faithful_answer_score')
         logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(
@@ -327,21 +333,24 @@ def eval_reason(query, retrieval_context, llm_output):
         payload_size = len(json.dumps(req_obj))
         logger.info(f"[EVAL] Payload size: {payload_size} bytes")
         
-        # Generate access token
-        generate_token = GenerateToken()
-        access_token = generate_token.get_app_access_token(
-            config.eval_app_id,
-            config.eval_vault_path
-        )
-        logger.info(f"[EVAL] Token obtained successfully for eval_reason evaluation")
+        # Environment-based authentication logic
+        headers = {"Content-Type": "application/json"}
         
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json"
-        }
+        # For test/accp: generate token and add to headers
+        if config.env in ['test', 'accp']:
+            generate_token = GenerateToken()
+            access_token = generate_token.get_app_access_token(
+                config.eval_app_id,
+                config.eval_vault_path
+            )
+            headers["Authorization"] = f"Bearer {access_token}"
+            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
+        else:
+            # For uat/prod: no token needed (ALB handles routing)
+            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
         
-        # Call evaluator API endpoint
-        url = f"{config.eval_token_url.replace('/token/v1', '')}{config.eval_api_path}/eval_reason"
+        # Use the configured EVAL_API_URL directly
+        url = config.eval_api_url
         logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(

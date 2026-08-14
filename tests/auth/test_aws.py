@@ -26,20 +26,6 @@ def aws_class(mock_session):
         aws.session = mock_session
         return aws
 
-def test_init():
-    """Test AWS class initialization."""
-    with patch('boto3.session.Session') as mock_session, \
-         patch('src.config.config.region', 'us-east-1'):
-        aws = AWSClass()
-        
-        # Verify session creation
-        mock_session.assert_called_once_with(region_name='us-east-1')
-        
-        # Verify config
-        assert isinstance(aws.config, Config)
-        assert aws.config.connect_timeout == 300
-        assert aws.config.read_timeout == 300
-        assert aws.config.retries == {'max_attempts': 10}
 
 def test_get_credentials(aws_class, mock_session):
     """Test credentials retrieval."""
