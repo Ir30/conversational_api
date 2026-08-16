@@ -485,15 +485,15 @@ class TestSerializeContextsAdditional:
         result = _serialize_contexts([WeirdObj()])
         assert "weird" in result
 
-    def test_truncation_at_max_total_length(self):
-        """Lines 41-43: truncation warning branch when total length exceeded."""
+    def test_no_truncation_all_contexts_sent(self):
+        """Verify that all contexts are sent without truncation (limit removed)."""
         big = "A" * 3000
-        contexts = [big, big]  # second would exceed default 5000 limit
-        result = _serialize_contexts(contexts, max_total_length=5000)
-        # Only first context fits; second is dropped
-        assert result.count("A" * 100) >= 1
-        # Result should be shorter than both combined
-        assert len(result) < len(big) * 2
+        contexts = [big, big, big]  # All should be included now
+        result = _serialize_contexts(contexts, max_total_length=None)
+        # All contexts should be included
+        assert result.count("'A" + "A" * 2999) == 3
+        # Result should contain all contexts
+        assert len(result) >= len(big) * 3
 
     def test_langchain_document_page_content(self):
         """page_content attribute branch: LangChain Document-like object."""
@@ -689,7 +689,7 @@ class TestEvalReason:
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
     def test_success_returns_tuple(self, mock_token_gen, mock_post, mock_cfg):
-        """Lines 336-369: success returns (confidence_score, reason_code, user_message)."""
+        """Lines 336-369: success returns (confidence_score, reason_code, user_message, faithfulness_scores)."""
         _mock_cfg(mock_cfg)
         mock_token_gen.return_value.get_app_access_token.return_value = "tok"
         resp = MagicMock()
@@ -697,21 +697,23 @@ class TestEvalReason:
         resp.json.return_value = {
             "confidence_score": 85,
             "reason_code": "High Confidence",
-            "user_message": "Great answer!"
+            "user_message": "Great answer!",
+            "faithfulness_score": [8, 7, 3]
         }
         mock_post.return_value = resp
 
-        score, reason, msg = eval_reason("what is AI?", ["context"], "AI is cool")
+        score, reason, msg, faithfulness = eval_reason("what is AI?", ["context"], "AI is cool")
 
         assert score == 85
         assert reason == "High Confidence"
         assert msg == "Great answer!"
+        assert faithfulness == [8, 7, 3]
 
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
     def test_non_200_returns_api_break(self, mock_token_gen, mock_post, mock_cfg):
-        """Lines 355-357: non-200 returns (0, 'Evaluator API Break', None)."""
+        """Lines 355-357: non-200 returns (0, 'Evaluator API Break', None, [])."""
         _mock_cfg(mock_cfg)
         mock_token_gen.return_value.get_app_access_token.return_value = "tok"
         resp = MagicMock()
@@ -719,24 +721,26 @@ class TestEvalReason:
         resp.text = "Internal Server Error"
         mock_post.return_value = resp
 
-        score, reason, msg = eval_reason("q", [], "a")
+        score, reason, msg, faithfulness = eval_reason("q", [], "a")
 
         assert score == 0
         assert reason == "Evaluator API Break"
         assert msg is None
+        assert faithfulness == []
 
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.GenerateToken')
     def test_exception_returns_api_break(self, mock_token_gen, mock_cfg):
-        """Lines 371-374: exception returns (0, 'Evaluator API Break', None)."""
+        """Lines 371-374: exception returns (0, 'Evaluator API Break', None, [])."""
         _mock_cfg(mock_cfg)
         mock_token_gen.return_value.get_app_access_token.side_effect = Exception("boom")
 
-        score, reason, msg = eval_reason("q", [], "a")
+        score, reason, msg, faithfulness = eval_reason("q", [], "a")
 
         assert score == 0
         assert reason == "Evaluator API Break"
         assert msg is None
+        assert faithfulness == []
 
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
@@ -767,11 +771,12 @@ class TestEvalReason:
         resp.json.return_value = {}  # no fields
         mock_post.return_value = resp
 
-        score, reason, msg = eval_reason("q", [], "a")
+        score, reason, msg, faithfulness = eval_reason("q", [], "a")
 
         assert score == 0
         assert reason == "Unknown"
         assert msg is None
+        assert faithfulness == []
 
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
