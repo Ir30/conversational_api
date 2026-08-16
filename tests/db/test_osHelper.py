@@ -139,6 +139,7 @@ class TestOSRetriver:
                 "hits": [
                     {
                         "_index": "test_index",
+                        "_score": 0.95,
                         "_source": {
                             "content": "test content",
                             "metadata": {"source": "test"}
@@ -159,12 +160,23 @@ class TestOSRetriver:
         assert len(docs) == 1
         assert isinstance(docs[0], Document)
         assert docs[0].page_content == "test content"
-        assert docs[0].metadata == {"source": "test"}
+        assert docs[0].metadata["source"] == "test"
+        assert docs[0].metadata["_score"] == 0.95
 
     def test_single_field_mapper(self):
         """Test single field document mapper"""
         mock_client = Mock(spec=OpenSearch)
         mock_client.__class__ = OpenSearch
+        
+        hit = {
+            "_index": "test_index",
+            "_score": 0.85,
+            "_source": {
+                "content": "test content",
+                "metadata": {"source": "test"}
+            }
+        }
+        
         retriever = OSRetriver(
             os_client=mock_client,
             index_name="test_index",
@@ -173,6 +185,8 @@ class TestOSRetriver:
         )
 
         hit = {
+            "_index": "test_index",
+            "_score": 0.85,
             "_source": {
                 "content": "test content",
                 "metadata": {"source": "test"}
@@ -182,7 +196,8 @@ class TestOSRetriver:
         doc = retriever._single_field_mapper(hit)
         assert isinstance(doc, Document)
         assert doc.page_content == "test content"
-        assert doc.metadata == {"source": "test"}
+        assert doc.metadata["source"] == "test"
+        assert doc.metadata["_score"] == 0.85
 
     def test_multi_field_mapper(self):
         """Test multi-field document mapper"""
