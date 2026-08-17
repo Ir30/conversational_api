@@ -12,15 +12,135 @@ from src.auth.token_generator import GenerateToken
 logger = logging.getLogger(__name__)
 
 
-def _serialize_contexts(ret_contexts, max_total_length=5000):
+def add_faithfulness_to_docs(docs, faithfulness_scores):
     """
+    Add faithfulness scores to document metadata.
+    
+    Args:
+        docs: List of documents (modified in place)
+        faithfulness_scores: List of faithfulness scores (0-10) from evaluator
+    
+    Returns:
+        List of documents with faithfulness scores added to metadata
+    """
+    if not docs or not faithfulness_scores:
+        return docs
+    
+    for i, doc in enumerate(docs):
+        if i < len(faithfulness_scores):
+            doc.metadata['faithfulness'] = faithfulness_scores[i]
+        else:
+            doc.metadata['faithfulness'] = 0
+    
+    logger.info(f"[FAITHFULNESS] Added faithfulness scores to {len(docs)} documents")
+    return docs
+
+
+def filter_by_faithfulness(docs, min_faithfulness=6):
+    """
+    Filter documents by faithfulness score, keeping only high-contributing chunks.
+    
+    Args:
+        docs: List of documents with faithfulness scores in metadata
+        min_faithfulness: Minimum faithfulness score threshold (default: 6, "high contribution")
+    
+    Returns:
+        Filtered list of documents, sorted by faithfulness (highest first)
+    """
+    if not docs:
+        return docs
+    
+    # Filter documents with faithfulness >= threshold
+    filtered = [d for d in docs if d.metadata.get('faithfulness', 0) >= min_faithfulness]
+    
+    # Sort by faithfulness score (highest first)
+    filtered.sort(key=lambda d: d.metadata.get('faithfulness', 0), reverse=True)
+    
+    logger.info(f"[FAITHFULNESS] Filtered {len(filtered)} high-faithfulness docs (threshold: {min_faithfulness}) from {len(docs)} total")
+    if filtered:
+        top_scores = [d.metadata.get('faithfulness', 0) for d in filtered[:5]]
+        logger.info(f"[FAITHFULNESS] Top faithfulness scores: {top_scores}")
+    
+    return filtered
+
+
+def sort_by_relevance_score(docs, size=7):
+    """
+    Sort documents by relevance score with normalization.
+    Handles mixed BM25 and Vector results by normalizing per-source.
+    Returns a sorted copy without modifying the original list.
+    
+    Args:
+        docs: List of documents from EnsembleRetriever (first `size` are BM25, next `size` are Vector)
+        size: Number of documents per retriever (default: 7, from RETRIEVED_DOCUMENT_SIZE config)
+    
+    Returns:
+        Sorted list of documents by normalized relevance score
+    """
+    if not docs:
+        return docs
+    
+    # Ensure size is an integer (config values may be strings)
+    size = int(size)
+    
+    # Create a copy to avoid modifying the original
+    docs_copy = [doc for doc in docs]
+    
+    # Separate by list position (EnsembleRetriever returns BM25 first, then Vector)
+    # First `size` docs are from BM25, next `size` are from Vector
+    bm25_docs = docs_copy[:size]
+    vector_docs = docs_copy[size:size*2]
+    
+    # Normalize each group separately
+    def normalize_group(group, weight=0.5):
+        if not group:
+            return []
+        scores = [d.metadata.get('_score', 0) for d in group]
+        min_s, max_s = min(scores), max(scores)
+        
+        if max_s == min_s:
+            # All scores equal, assign same normalized score
+            for doc in group:
+                doc.metadata['_normalized_score'] = weight
+        else:
+            # Min-max normalization to 0-1, then apply weight
+            for doc in group:
+                orig = doc.metadata.get('_score', 0)
+                normalized = (orig - min_s) / (max_s - min_s)
+                doc.metadata['_normalized_score'] = normalized * weight
+        return group
+    
+    # Normalize both groups with equal weight (0.5 each)
+    normalize_group(bm25_docs, weight=0.5)
+    normalize_group(vector_docs, weight=0.5)
+    
+    # Combine and sort by normalized score (highest first)
+    all_docs = bm25_docs + vector_docs
+    all_docs.sort(key=lambda d: d.metadata.get('_normalized_score', 0), reverse=True)
+    
+    logger.info(f"[SORT] Sorted {len(all_docs)} documents by relevance score (BM25: {len(bm25_docs)}, Vector: {len(vector_docs)})")
+    
+    return all_docs
+
+
+def _serialize_contexts(ret_contexts, max_total_length=None):
+    """
+    Serialize retrieval contexts to string format for evaluator API.
+    
+    The evaluator processes each chunk independently in parallel (via abatch),
+    so there's no need to limit total size - each chunk gets its own LLM call.
+    
+    Args:
+        ret_contexts: List of contexts (LangChain Documents, dicts, or strings)
+        max_total_length: Legacy parameter, no longer enforced (kept for compatibility)
+    
+    Returns:
         str: String representation of a list (e.g., "['context1', 'context2']")
     """
     if not ret_contexts:
         return "[]"
     
     contexts = []
-    total_length = 0
     
     for context in ret_contexts:
         # Handle LangChain Document objects
@@ -36,19 +156,12 @@ def _serialize_contexts(ret_contexts, max_total_length=5000):
             # Fallback: convert to string
             text = str(context)
         
-        # Stop adding contexts if we've exceeded the limit
-        if total_length + len(text) > max_total_length:
-            logger.warning(f"[EVAL] Context size limit ({max_total_length}) reached. Truncating remaining contexts. "
-                          f"Current size: {total_length} chars, next context: {len(text)} chars")
-            break
-        
         contexts.append(text)
-        total_length += len(text)
     
     # Return as string representation of Python list
     # This allows ast.literal_eval() to parse it on the backend
     result = str(contexts)
-    logger.debug(f"[EVAL] Serialized contexts: {len(contexts)} documents, {len(result)} chars total")
+    logger.info(f"[EVAL] Serialized contexts: {len(contexts)} documents, {len(result)} chars total")
     return result
 
 
@@ -299,7 +412,7 @@ def determine_reason(confidence_score, answer, answer_relevancy_score=None,
 
 def eval_reason(query, retrieval_context, llm_output):
     """
-    Call /eval_reason endpoint to get confidence score, reason code, and user message in one API call.
+    Call /eval_reason endpoint to get confidence score, reason code, user message, and faithfulness scores.
     
     This is the unified evaluation endpoint that combines answer relevancy and faithfulness evaluation
     with intelligent reason generation.
@@ -310,16 +423,15 @@ def eval_reason(query, retrieval_context, llm_output):
         llm_output: The generated answer/response
     
     Returns:
-        tuple: (confidence_score, reason_code, user_message)
+        tuple: (confidence_score, reason_code, user_message, faithfulness_scores)
             - confidence_score (int): 0-100 confidence score
             - reason_code (str): Reason category (e.g., "High Confidence", "Low Confidence", "No Answer")
             - user_message (str): Detailed explanation for the user
+            - faithfulness_scores (list): Per-chunk faithfulness scores (0-10) showing which chunks contributed
         
-        Returns (0, "Evaluator API Break", None) if the API call fails
+        Returns (0, "Evaluator API Break", None, []) if the API call fails
     """
     try:
-        logger.info(f"[EVAL] Starting eval_reason evaluation for query: {query[:100]}...")
-        
         # Serialize contexts using helper function
         serialized_contexts = _serialize_contexts(retrieval_context)
         
@@ -328,10 +440,6 @@ def eval_reason(query, retrieval_context, llm_output):
             "retrieval_context": serialized_contexts,
             "llm_output": llm_output
         }
-        
-        # Log payload size for debugging
-        payload_size = len(json.dumps(req_obj))
-        logger.info(f"[EVAL] Payload size: {payload_size} bytes")
         
         # Environment-based authentication logic
         headers = {"Content-Type": "application/json"}
@@ -351,7 +459,6 @@ def eval_reason(query, retrieval_context, llm_output):
         
         # Use the configured EVAL_API_URL directly
         url = config.eval_api_url
-        logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(
             url,
@@ -363,7 +470,7 @@ def eval_reason(query, retrieval_context, llm_output):
         
         if response.status_code != 200:
             logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
-            return 0, "Evaluator API Break", None
+            return 0, "Evaluator API Break", None, []
         
         logger.info(f"[EVAL] Evaluator API response: {response.text}")
         result = response.json()
@@ -372,15 +479,17 @@ def eval_reason(query, retrieval_context, llm_output):
         confidence_score = result.get("confidence_score", 0)
         reason_code = result.get("reason_code", "Unknown")
         user_message = result.get("user_message")
+        faithfulness_scores = result.get("faithfulness_score", [])
         
         logger.info(f"[EVAL] eval_reason results - Confidence: {confidence_score}, Reason: {reason_code}, Message: {user_message}")
+        logger.info(f"[EVAL] Faithfulness scores: {faithfulness_scores}")
         
-        return confidence_score, reason_code, user_message
+        return confidence_score, reason_code, user_message, faithfulness_scores
         
     except Exception as e:
         logger.error(f"[EVAL] ERROR in eval_reason: {str(e)}", exc_info=True)
         traceback.print_exc()
-        return 0, "Evaluator API Break", None
+        return 0, "Evaluator API Break", None, []
 
 def extract_kb_filenames(retriever_response, max_docs=3):
     """

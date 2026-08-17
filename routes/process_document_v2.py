@@ -13,7 +13,12 @@ from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
 from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
 from src.services.email_notification import send_notification_email
-from src.utils.eval import eval_reason, extract_kb_filenames, extract_kb_metadata
+from src.utils.eval import eval_reason, extract_kb_filenames, extract_kb_metadata, add_faithfulness_to_docs, filter_by_faithfulness, sort_by_relevance_score
+from src.config import config
+
+#DEBUG ONLY - Uncomment to enable LLM interaction logging (DO NOT PUSH)
+# from routes.debug_llm_logger import LLMDebugLogger
+
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -162,7 +167,10 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             text = re.sub(r"<[^>]+>", "", text)
             # Normalize whitespace and strip
             return "\n".join([ln.strip() for ln in text.splitlines() if ln.strip()]).strip()
- 
+        
+        #DEBUG ONLY - Uncomment to enable LLM interaction logging (DO NOT PUSH)
+        # debug_logger = LLMDebugLogger()
+        
         # Extract the actual questions list from the questions dictionary
         questions_list = questions.get('questions', []) if isinstance(questions, dict) else questions
         
@@ -185,7 +193,12 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 embedding_function = BedrockEmbeddings(client=bedrock_client, model_id="amazon.titan-embed-text-v2:0")
                 qr_eng_obj = QueryEngine(embedding_function)
                 retriver_response = loop.run_until_complete(qr_eng_obj.retrieve_documents(question_text))
+                
+                # LLM uses original retrieval order (unchanged behavior)
                 answer = loop.run_until_complete(chains.question_answer(retriver_response, question_text, chat_history))
+                
+                # Create sorted copy for evaluation and metadata (by relevance score)
+                retriver_response_sorted = sort_by_relevance_score(retriver_response, size=config.retrieved_document_size)
                 if question_type == "multiple_choice" and choices:
                     answer = answer.strip()
                     selected = next((choice for choice in choices if choice.strip().lower() == answer.lower()), None)
@@ -199,6 +212,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             except Exception as e:
                 answer = f"Error generating answer: {str(e)}"
                 logger.error(f"Error generating answer for question '{question_text}': {e}")
+                retriver_response_sorted = []  # Set to empty if retrieval/answer generation failed
                 # Don't fail the entire process for one question, continue with others
             
             # Evaluate the answer and calculate confidence score
@@ -216,11 +230,17 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 confidence_score = 0
                 reason = "API Break - Answer generation failed"
                 logger.info(f"[PROCESS] Answer generation error detected for question '{question_text}', skipping eval API")
+            elif not retriver_response_sorted:
+                # Retrieval failed, no sorted results available
+                confidence_score = 0
+                reason = "No Answer - Retrieval failed"
+                logger.info(f"[PROCESS] No retrieval results available for question '{question_text}', skipping eval API")
             else:
                 # Valid answer (including NEEDS_CLARIFICATION): call eval API
                 try:
                     logger.info(f"[PROCESS] Calling eval_reason API for question: {question_text}")
-                    confidence_score, reason_code, user_message = eval_reason(question_text, retriver_response, answer)
+                    # Use sorted version for evaluation (best chunks prioritized)
+                    confidence_score, reason_code, user_message, faithfulness_scores = eval_reason(question_text, retriver_response_sorted, answer)
                     
                     # Combine reason_code and user_message into single reason field
                     if user_message:
@@ -229,10 +249,16 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                         reason = reason_code
                     
                     logger.info(f"[PROCESS] Eval API results - Confidence: {confidence_score}, Reason: {reason}")
+                    
+                    # Add faithfulness scores to document metadata
+                    if faithfulness_scores:
+                        add_faithfulness_to_docs(retriver_response_sorted, faithfulness_scores)
+                        
                 except Exception as eval_error:
                     logger.error(f"[PROCESS] Evaluator API call failed: {eval_error}")
                     confidence_score = 0
-                    reason = "Evaluator API Break"  
+                    reason = "Evaluator API Break"
+                    faithfulness_scores = []  
             
             answer_obj = {"question": question_text, "question_type": question_type, "answer": answer}
             answer_obj["answered"] = 0 if (
@@ -255,10 +281,17 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             # kb_filenames = extract_kb_filenames(retriver_response, max_docs=3)
             # answer_obj["knowledge_base"] = kb_filenames
 
-            # Extract S3 paths and filenames
-            kb_metadata = extract_kb_metadata(retriver_response, max_docs=3)
+            # Extract S3 paths and filenames from high-faithfulness documents (top 3 contributors)
+            # Use faithfulness-based filtering to show chunks that actually contributed to the answer
+            high_faithfulness_docs = filter_by_faithfulness(retriver_response_sorted, min_faithfulness=6) if retriver_response_sorted else []
+            
+            # If we have high-faithfulness docs, use them; otherwise fall back to top 3 by relevance
+            kb_source_docs = high_faithfulness_docs if high_faithfulness_docs else retriver_response_sorted
+            kb_metadata = extract_kb_metadata(kb_source_docs, max_docs=3) if kb_source_docs else None
             answer_obj["knowledge_base"] = kb_metadata  # Will be list like [{"s3_path": "...", "filename": "..."}] or None
 
+            #DEBUG ONLY - Uncomment to log LLM interactions (DO NOT PUSH)
+            # debug_logger.log_interaction(question_text, answer, retriver_response_sorted)
 
             answers.append(answer_obj)
             
@@ -272,7 +305,10 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
 
         # Upload results
         answers_json = json.dumps(answers, indent=2)
-        # print(answers_json)
+        
+        #DEBUG ONLY - Uncomment to save LLM interaction logs (DO NOT PUSH)
+        # debug_logger.save_logs(temp_file_path)
+        
         aws = AWSClass()
         session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
         s3_resource = session.resource('s3', region_name=aws.region, verify=False)

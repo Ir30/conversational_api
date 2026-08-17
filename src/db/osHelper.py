@@ -48,7 +48,9 @@ class OSRetriver(BaseRetriever):
     
     def _single_field_mapper(self, hit: Mapping[str, Any]) -> Document:
         content = hit["_source"].pop(self.content_field)
-        return Document(page_content=content, metadata=hit["_source"]["metadata"])
+        metadata = hit["_source"]["metadata"]
+        metadata["_score"] = hit["_score"]  # Preserve OpenSearch relevance score
+        return Document(page_content=content, metadata=metadata)
     
     def _multi_field_mapper(self, hit: Mapping[str, Any]) -> Document:
         self.content_field = cast(Mapping, self.content_field)
