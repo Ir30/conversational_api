@@ -47,6 +47,8 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
             output_s3_path = output_s3_path[:-5] + '.json'
         elif output_s3_path.lower().endswith('.xls'):
             output_s3_path = output_s3_path[:-4] + '.json'
+        elif output_s3_path.lower().endswith('.txt'):
+            output_s3_path = output_s3_path[:-4] + '.json'
         # Create a placeholder file in S3
         placeholder_json = json.dumps({"status": "processing"})
         local_json_path = temp_file_path.rsplit('.', 1)[0] + '.json'

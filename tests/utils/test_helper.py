@@ -72,10 +72,11 @@ class TestHelper(unittest.TestCase):
             "sheet.xls",
             "TEST.PDF",  # Test case sensitivity
             "test.XLSX",
+            "notes.txt",  # TXT file support
+            "README.TXT",  # Test case sensitivity for txt
         ]
         
         invalid_files = [
-            "document.txt",
             "image.jpg",
             "script.py",
             "nodotfile",
@@ -178,10 +179,69 @@ class TestHelper(unittest.TestCase):
                     # Cleanup
                     os.unlink(temp_path)
 
+    def test_load_document_txt_case_insensitive(self):
+        """Test loading TXT document with uppercase extension"""
+        test_content = "Test content for TXT file."
+        
+        # Create a temporary file with uppercase extension
+        with tempfile.NamedTemporaryFile(suffix='.TXT', delete=False, mode='w', encoding='utf-8') as temp_file:
+            temp_file.write(test_content)
+            temp_path = temp_file.name
+        
+        try:
+            # Test
+            result = load_document(temp_path)
+            
+            # Verify
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0].page_content, test_content)
+            self.assertEqual(result[0].metadata["source"], temp_path)
+        finally:
+            # Cleanup
+            os.unlink(temp_path)
+
+    def test_load_document_txt_empty_file(self):
+        """Test loading empty TXT document"""
+        # Create an empty temporary file
+        with tempfile.NamedTemporaryFile(suffix='.txt', delete=False, mode='w', encoding='utf-8') as temp_file:
+            temp_path = temp_file.name
+        
+        try:
+            # Test
+            result = load_document(temp_path)
+            
+            # Verify
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0].page_content, "")
+            self.assertEqual(result[0].metadata["source"], temp_path)
+        finally:
+            # Cleanup
+            os.unlink(temp_path)
+
+    def test_load_document_txt_special_characters(self):
+        """Test loading TXT document with special characters"""
+        test_content = "Special chars: @#$%^&*()_+-=[]{}|;':,.<>?/\\`~\nUnicode: café, naïve, 日本語"
+        
+        # Create a temporary file
+        with tempfile.NamedTemporaryFile(suffix='.txt', delete=False, mode='w', encoding='utf-8') as temp_file:
+            temp_file.write(test_content)
+            temp_path = temp_file.name
+        
+        try:
+            # Test
+            result = load_document(temp_path)
+            
+            # Verify
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0].page_content, test_content)
+        finally:
+            # Cleanup
+            os.unlink(temp_path)
+
     def test_load_document_unsupported(self):
         """Test loading unsupported document type"""
-        with tempfile.NamedTemporaryFile(suffix='.txt', delete=False) as temp_file:
-            temp_file.write(b"Fake text content")
+        with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as temp_file:
+            temp_file.write(b"Fake image content")
             temp_path = temp_file.name
         
         try:
@@ -189,6 +249,16 @@ class TestHelper(unittest.TestCase):
             self.assertEqual(result, [])  # Should return empty list for unsupported type
         finally:
             os.unlink(temp_path)
+
+    def test_load_document_txt_missing_file(self):
+        """Test loading TXT document that doesn't exist"""
+        non_existent_path = "/path/to/non/existent/file.txt"
+        
+        # Test
+        result = load_document(non_existent_path)
+        
+        # Verify - should return empty list on error
+        self.assertEqual(result, [])
 
     @patch('src.utils.helper.PyPDFLoader')
     def test_load_document_error_handling(self, mock_pdf_loader):
