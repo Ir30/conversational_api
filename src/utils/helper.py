@@ -27,7 +27,7 @@ def allowed_file(filename):
 def load_document(file_path: str) -> str:
     """
     Loads a document from a file path based on extension.
-    Supports PDF, DOCX, TXT, MSG. Uses UnstructuredExcelLoader for XLSX/XLS.
+    Supports PDF, DOCX, TXT. Uses UnstructuredExcelLoader for XLSX/XLS.
     Returns a list of Document objects.
     """
     _, file_extension = os.path.splitext(file_path.lower())
