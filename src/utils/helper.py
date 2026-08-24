@@ -21,13 +21,13 @@ def input_sanitize(input):
     return sanitize
 
 def allowed_file(filename):
-    ALLOWED_EXTENSIONS = {'pdf', 'docx', 'xlsx', 'xls'}
+    ALLOWED_EXTENSIONS = {'pdf', 'docx', 'xlsx', 'xls', 'txt'}
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 def load_document(file_path: str) -> str:
     """
     Loads a document from a file path based on extension.
-    Supports PDF, DOCX, TXT, MSG. Uses UnstructuredExcelLoader for XLSX/XLS.
+    Supports PDF, DOCX, TXT. Uses UnstructuredExcelLoader for XLSX/XLS.
     Returns a list of Document objects.
     """
     _, file_extension = os.path.splitext(file_path.lower())
@@ -48,6 +48,11 @@ def load_document(file_path: str) -> str:
                 mode='elements',
                 encoding="utf-8")
             docs = loader.load()
+        elif file_extension == ".txt":
+            # Simple text file - read as single document
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            docs = [Document(page_content=content, metadata={"source": file_path})]
         else:
             print(f"Warning: load_document called with unsupported extension: {file_extension}")
     except Exception as e:

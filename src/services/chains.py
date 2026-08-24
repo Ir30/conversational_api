@@ -46,7 +46,8 @@ class Chains:
             '.pdf': 'pdf',
             '.docx': 'docx',
             '.xls': 'xls',
-            '.xlsx': 'xlsx'
+            '.xlsx': 'xlsx',
+            '.txt': 'txt'
         }
         
         self.haiku_4_5_model = ChatBedrock(client=self.bedrock_client,
@@ -124,9 +125,9 @@ class Chains:
                 logger.info(f"Processing as Excel file: {document_file_path}")
                 return await self._process_excel(document_file_path)
 
-            # Process non-Excel files (PDF, DOCX, etc.)
+            # Process non-Excel files (PDF, DOCX, TXT)
             salt = secrets.token_hex(8)
-            logger.info(f"Processing as docx/pdf file: {document_file_path}")
+            logger.info(f"Processing as {file_extension} file: {document_file_path}")
             # Read the document file into bytes
             with open(document_file_path, "rb") as doc_file:
                 doc_bytes = doc_file.read()
