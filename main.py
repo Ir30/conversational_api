@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware import Middleware
 from fastapi.middleware.cors import CORSMiddleware
+from llmops_observability import (
+    LLMOpsASGIMiddleware,
+    TraceManager)
 import uvicorn
 from src.auth.middleware import SecurityHeadersMiddleware
 from src.utils.response_handler import ResponseHandler
@@ -18,6 +21,7 @@ print(config.index_name)
 
 logger = logging_helper.setup_logging()
 logger.info("Starting the application")
+
 
 middleware = [
     Middleware(SecurityHeadersMiddleware)
@@ -40,7 +44,35 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LLMOpsASGIMiddleware)
 
+SDK_CONFIG = {
+    "project_id": (config.app_id),
+    "env": (config.env),
+    "llmops_sns": {"east": (config.llmops_sns_url)},
+    "aws_region": (config.region),
+    # "aws_profile": "isonpcto",
+    "s3_bucket": {"east": (config.llmops_s3_bucket)},
+    "enable_log": False,
+}
+
+TraceManager.configuration(
+    project_id=SDK_CONFIG["project_id"],
+    env=SDK_CONFIG["env"],
+    llmops_sns={
+        "east": SDK_CONFIG["llmops_sns"]["east"],
+        "west": SDK_CONFIG["llmops_sns"]["east"],
+    },
+    aws_region=SDK_CONFIG["aws_region"],
+    # aws_profile="isonpcto", #use this only in ur local
+    s3_bucket={
+        "east": SDK_CONFIG["s3_bucket"]["east"],
+        "west": SDK_CONFIG["s3_bucket"]["east"],
+    },
+    enable_log=True,
+    
+   
+)
 ##Downgrading the Document OpenAPI version from 3.1.0 to specified version
 #def custom_openapi():
 #    if app.openapi_schema:

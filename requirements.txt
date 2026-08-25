@@ -72,3 +72,8 @@ python-multipart==0.0.20
 msoffcrypto-tool==5.4.2
 snowflake-connector-python==4.0.0
 jinja2==3.1.6
+
+--index-url https://pypi.org/simple 
+--extra-index-url https://veriskuwnuget.iso.com/pypi/internal-pypi/simple
+--trusted-host veriskuwnuget.iso.com
+llmops_observability==1.1.43

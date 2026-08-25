@@ -10,7 +10,7 @@ env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:POR
                     'BEDROCK_HAIKU_4_5_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
                     'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH',
                     'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR',
-                    'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','TOKEN_EXPIRY','EVAL_API_URL']
+                    'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','TOKEN_EXPIRY','EVAL_API_URL','LLMOPS_SNS_URL','LLMOPS_S3_BUCKET','LLMOPS_S3_PREFIX']
 
 def load_properties_configuration_file():
     # Check if env variable set - for local testing
@@ -68,3 +68,15 @@ eval_vault_path = env_variable['EVAL_VAULT_PATH']
 eval_token_url = env_variable['EVAL_TOKEN_URL']
 token_expiry = int(env_variable['TOKEN_EXPIRY'])
 eval_api_url = env_variable['EVAL_API_URL']
+llmops_sns_url = env_variable['LLMOPS_SNS_URL']
+llmops_s3_bucket = env_variable['LLMOPS_S3_BUCKET']
+llmops_s3_prefix = env_variable['LLMOPS_S3_PREFIX']
+
+if llmops_sns_url and llmops_s3_bucket:
+    os.environ['PROJECT_ID'] = app_id
+    os.environ['ENV'] = env
+    os.environ['AWS_REGION'] = region
+    os.environ['LLMOPS_SNS_EAST'] = llmops_sns_url #LLMOps traces SNS topic
+    os.environ['S3_BUCKET_EAST'] = llmops_s3_bucket
+    os.environ['LLMOPS_S3_PREFIX'] = llmops_s3_prefix
+    print(f"LLMOps SDK configured: PROJECT_ID={app_id}, ENV={env}, LLMOPS_SNS_EAST={llmops_sns_url[:50]}, S3_BUCKET_EAST={llmops_s3_bucket}")

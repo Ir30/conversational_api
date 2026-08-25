@@ -1,3 +1,4 @@
+from llmops_observability import track_function
 from src.auth.aws import AWSClass
 from langchain_aws import BedrockEmbeddings
 from src.config import config
@@ -113,7 +114,8 @@ class Chat:
             self.redis.disable_conversation(self.user_id, self.conversation_id, self.chat_type)
         et = time.time() - st
         logger.info(f'Memory save completed in {et} seconds.')
-
+        
+    track_function()
     async def converse(self, question, verbose=True):
         self.valid = self.load_memory()
         if not self.valid:

@@ -1,3 +1,4 @@
+from llmops_observability import track_llm_call
 from src.utils import prompts, extraction_prompt, Ext_prompt2, short_ext_prompt
 from src.config import config
 from langchain_aws import ChatBedrock
@@ -68,8 +69,9 @@ class Chains:
                                         )
 
     def format_docs(self, docs):
-        return "\n\n".join(doc.page_content for doc in docs)    
-    
+        return "\n\n".join(doc.page_content for doc in docs)  
+      
+    track_llm_call()
     def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
         #print retereived docs
