@@ -62,6 +62,7 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
+    
 
 def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None):
     extraction_complete = False
