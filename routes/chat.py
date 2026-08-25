@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+from llmops_observability import TraceManager, track_function
 from models.chat import ChatModel
 from src.utils.response_handler import ResponseHandler
 import traceback
@@ -15,10 +16,16 @@ redis_helper = RedisHelper()
 
 
 @router.post('/chat')
+@track_function()
 async def chat_endpoint(request: ChatModel):
     try:
         conversation_id = request.conversation_id or str(uuid.uuid4())
         user_id = request.user_id or 'test_user'
+        TraceManager.update(
+        trace_name="CTO_Chat",
+        user_id=user_id ,
+        session_id=conversation_id
+    )
         logger.info(f"User ID: {user_id}, Conversation ID: {conversation_id}")
         chat = Chat(user_id, conversation_id, request.chat_type)  
         question = helper.input_sanitize(request.user_prompt)
