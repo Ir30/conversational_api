@@ -1585,9 +1585,6 @@ class TestFaithfulnessScoring:
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
-   
-
-
 class TestKnowledgeBaseMetadataIntegration:
     """Test integration of extract_kb_metadata in answer objects."""
     

@@ -31,8 +31,7 @@ def add_faithfulness_to_docs(docs, faithfulness_scores):
             doc.metadata['faithfulness'] = faithfulness_scores[i]
         else:
             doc.metadata['faithfulness'] = 0
-    
-    logger.info(f"[FAITHFULNESS] Added faithfulness scores to {len(docs)} documents")
+
     return docs
 
 
@@ -55,12 +54,7 @@ def filter_by_faithfulness(docs, min_faithfulness=6):
     
     # Sort by faithfulness score (highest first)
     filtered.sort(key=lambda d: d.metadata.get('faithfulness', 0), reverse=True)
-    
-    logger.info(f"[FAITHFULNESS] Filtered {len(filtered)} high-faithfulness docs (threshold: {min_faithfulness}) from {len(docs)} total")
-    if filtered:
-        top_scores = [d.metadata.get('faithfulness', 0) for d in filtered[:5]]
-        logger.info(f"[FAITHFULNESS] Top faithfulness scores: {top_scores}")
-    
+
     return filtered
 
 
@@ -161,7 +155,6 @@ def _serialize_contexts(ret_contexts, max_total_length=None):
     # Return as string representation of Python list
     # This allows ast.literal_eval() to parse it on the backend
     result = str(contexts)
-    logger.info(f"[EVAL] Serialized contexts: {len(contexts)} documents, {len(result)} chars total")
     return result
 
 
@@ -172,8 +165,6 @@ def eval_context_relevancy(query, ret_contexts):
         float: Context relevancy score (0-1), or None if evaluation fails
     """
     try:
-        logger.info(f"[EVAL] Starting context relevancy evaluation")
-        
         # Properly serialize contexts using helper function
         serialized_contexts = _serialize_contexts(ret_contexts)
         
@@ -193,14 +184,9 @@ def eval_context_relevancy(query, ret_contexts):
                 config.eval_vault_path
             )
             headers["Authorization"] = f"Bearer {access_token}"
-            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
-        else:
-            # For uat/prod: no token needed (ALB handles routing)
-            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
         
         # Use the configured EVAL_API_URL and replace endpoint
         url = config.eval_api_url.replace('/eval_reason', '/eval_context')
-        logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(
             url,
@@ -214,18 +200,14 @@ def eval_context_relevancy(query, ret_contexts):
             logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
             return None
         
-        logger.info(f"[EVAL] Evaluator API response: {response.text}")
         result = ast.literal_eval(response.text)
         
         metric_values = result.get("context_relevancy", {}).get("score")
-        logger.info(f"[EVAL] Context relevancy score: {metric_values}")
-        
         return metric_values
         
     except Exception as e:
         logger.error(f"[EVAL] ERROR in eval_context_relevancy: {str(e)}", exc_info=True)
         traceback.print_exc()
-        logger.error(f"[EVAL] Returning None due to exception in context relevancy")
         return None
 
 
@@ -236,8 +218,6 @@ def eval_faithful_answer(query, ret_contexts, response):
         tuple: (answer_relevancy_score, faithfulness_score), or (None, None) if evaluation fails
     """
     try:
-        logger.info(f"[EVAL] Starting faithful answer evaluation")
-        
         # Properly serialize contexts using helper function
         serialized_contexts = _serialize_contexts(ret_contexts)
         
@@ -246,10 +226,6 @@ def eval_faithful_answer(query, ret_contexts, response):
             "retrieval_context": serialized_contexts,
             "llm_output": response
         }
-        
-        # Log payload size for debugging
-        payload_size = len(json.dumps(req_obj))
-        logger.info(f"[EVAL] Payload size: {payload_size} bytes")
         
         # Environment-based authentication logic
         headers = {"Content-Type": "application/json"}
@@ -262,14 +238,9 @@ def eval_faithful_answer(query, ret_contexts, response):
                 config.eval_vault_path
             )
             headers["Authorization"] = f"Bearer {access_token}"
-            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
-        else:
-            # For uat/prod: no token needed (ALB handles routing)
-            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
         
         # Use the configured EVAL_API_URL and replace endpoint
         url = config.eval_api_url.replace('/eval_reason', '/eval_faithful_answer_score')
-        logger.info(f"[EVAL] Calling evaluator API: {url}")
         
         response = requests.post(
             url,
@@ -283,20 +254,16 @@ def eval_faithful_answer(query, ret_contexts, response):
             logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
             return None, None
         
-        logger.info(f"[EVAL] Evaluator API response: {response.text}")
         result = ast.literal_eval(response.text)
         
         answer_relevancy_score = result.get("answer_relevancy", {}).get("score")
         faithfulness_score = result.get("faithfulness", {}).get("score")
-        
-        logger.info(f"[EVAL] Answer relevancy score: {answer_relevancy_score}, Faithfulness score: {faithfulness_score}")
         
         return answer_relevancy_score, faithfulness_score
         
     except Exception as e:
         logger.error(f"[EVAL] ERROR in eval_faithful_answer: {str(e)}", exc_info=True)
         traceback.print_exc()
-        logger.error(f"[EVAL] Returning None values due to exception in faithful answer evaluation")
         return None, None
 
 
@@ -323,7 +290,6 @@ def calculate_confidence_score(answer_relevancy_score, faithfulness_score=None):
         
         # Weight: 70% on relevancy, 30% on faithfulness
         confidence = (answer_relevancy * 0.7 + avg_faith * 0.3) * 10
-        logger.debug(f"[EVAL] Faithfulness scores: {faithfulness_score}, avg_faith: {avg_faith:.2f}")
         confidence = max(0, min(100, int(confidence)))
         logger.info(f"[EVAL] Final confidence_score: {confidence} (relevancy: {answer_relevancy})")
 
@@ -471,8 +437,7 @@ def eval_reason(query, retrieval_context, llm_output):
         if response.status_code != 200:
             logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
             return 0, "Evaluator API Break", None, []
-        
-        logger.info(f"[EVAL] Evaluator API response: {response.text}")
+
         result = response.json()
         
         # Extract response fields
@@ -480,10 +445,7 @@ def eval_reason(query, retrieval_context, llm_output):
         reason_code = result.get("reason_code", "Unknown")
         user_message = result.get("user_message")
         faithfulness_scores = result.get("faithfulness_score", [])
-        
-        logger.info(f"[EVAL] eval_reason results - Confidence: {confidence_score}, Reason: {reason_code}, Message: {user_message}")
-        logger.info(f"[EVAL] Faithfulness scores: {faithfulness_scores}")
-        
+
         return confidence_score, reason_code, user_message, faithfulness_scores
         
     except Exception as e:
@@ -506,21 +468,17 @@ def extract_kb_filenames(retriever_response, max_docs=3):
     """
     try:
         if not retriever_response:
-            logger.debug("[EVAL] Empty retriever response, no KB filenames to extract")
             return None
         
         filenames = []
-        logger.info(f"[EVAL] Extracting KB filenames from {len(retriever_response)} documents (max: {max_docs})")
         
         # Process only the first max_docs documents
         for idx, doc in enumerate(retriever_response[:max_docs]):
             if not hasattr(doc, 'metadata'):
-                logger.debug(f"[EVAL] Document {idx} has no metadata attribute")
                 continue
                 
             metadata = doc.metadata if isinstance(doc.metadata, dict) else {}
             if not metadata:
-                logger.debug(f"[EVAL] Document {idx} has empty metadata")
                 continue
             
             filename = None
@@ -531,28 +489,22 @@ def extract_kb_filenames(retriever_response, max_docs=3):
             for field in filename_fields:
                 if field in metadata and metadata[field]:
                     filename = metadata[field]
-                    logger.debug(f"[EVAL] Found filename in field '{field}': {filename}")
                     break
             
             # Fallback: extract filename from 'source' path if not found above
             if not filename and 'source' in metadata and metadata['source']:
                 try:
                     filename = os.path.basename(metadata['source'])
-                    logger.debug(f"[EVAL] Extracted filename from source path: {filename}")
                 except Exception as e:
                     logger.warning(f"[EVAL] Error extracting filename from source: {e}")
             
             # Add to list if filename found and not already in list
             if filename and filename not in filenames:
                 filenames.append(filename)
-                logger.info(f"[EVAL] KB filename {len(filenames)}: {filename}")
         
         if filenames:
-            logger.info(f"[EVAL] Successfully extracted {len(filenames)} KB filenames: {filenames}")
             return filenames
-        else:
-            logger.info("[EVAL] No KB filenames found in retrieved documents")
-            return None
+        return None
         
     except Exception as e:
         logger.error(f"[EVAL] Error extracting KB filenames: {e}", exc_info=True)
@@ -573,21 +525,17 @@ def extract_kb_metadata(retriever_response, max_docs=3):
     """
     try:
         if not retriever_response:
-            logger.debug("[EVAL] Empty retriever response, no KB metadata to extract")
             return None
         
         metadata_list = []
-        logger.info(f"[EVAL] Extracting KB metadata from {len(retriever_response)} documents (max: {max_docs})")
         
         # Process only the first max_docs documents
         for idx, doc in enumerate(retriever_response[:max_docs]):
             if not hasattr(doc, 'metadata'):
-                logger.debug(f"[EVAL] Document {idx} has no metadata attribute")
                 continue
                 
             metadata = doc.metadata if isinstance(doc.metadata, dict) else {}
             if not metadata:
-                logger.debug(f"[EVAL] Document {idx} has empty metadata")
                 continue
             
             # Get the source (full S3 path/key)
@@ -605,14 +553,11 @@ def extract_kb_metadata(retriever_response, max_docs=3):
                     "s3_path": s3_path,
                     "filename": filename
                 })
-                logger.info(f"[EVAL] KB metadata {len(metadata_list)}: {filename} from {s3_path}")
         
         if metadata_list:
             logger.info(f"[EVAL] Successfully extracted {len(metadata_list)} KB metadata entries")
             return metadata_list
-        else:
-            logger.info("[EVAL] No KB metadata found in retrieved documents")
-            return None
+        return None
         
     except Exception as e:
         logger.error(f"[EVAL] Error extracting KB metadata: {e}", exc_info=True)
