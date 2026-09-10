@@ -115,7 +115,7 @@ class Chat:
         et = time.time() - st
         logger.info(f'Memory save completed in {et} seconds.')
         
-    track_function()
+    @track_function()
     async def converse(self, question, verbose=True):
         self.valid = self.load_memory()
         if not self.valid:
