@@ -69,7 +69,7 @@ TraceManager.configuration(
         "east": SDK_CONFIG["s3_bucket"]["east"],
         "west": SDK_CONFIG["s3_bucket"]["east"],
     },
-    enable_log=True,
+    enable_log=False,
     
    
 )
