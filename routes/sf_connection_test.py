@@ -18,7 +18,7 @@ def _to_json_safe(value):
         return str(value)
     return value
 
-
+# Route for testing Snowflake RICO schema connection
 @router.get('/sf_rico_connection_test')
 async def sf_rico_connection_test(table_name: str = Query(default="RICO_QUESTIONNAIRE_SUBMISSION_STATUS")):
     """Quick smoke test for the Snowflake RICO schema connection."""
