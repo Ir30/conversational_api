@@ -159,6 +159,43 @@ def mock_load_document():
         yield mock
 
 
+@pytest.fixture
+def mock_rico_sf():
+    """Mock the RICO Snowflake connection and all rico_sf_* helper functions.
+
+    process_llm_and_upload opens a real RicoSnowflake connection and drives the
+    submission through the rico_sf_* status/history/artifact helpers; without
+    mocking these, tests attempt a real Snowflake network connection.
+    """
+    with patch('routes.rico_process_document.RicoSnowflake') as mock_sf_cls, \
+         patch('routes.rico_process_document.rico_sf_get_status_ids', return_value=(1, 2)) as mock_status_ids, \
+         patch('routes.rico_process_document.rico_sf_ext_start') as mock_ext_start, \
+         patch('routes.rico_process_document.rico_sf_ext_complete') as mock_ext_complete, \
+         patch('routes.rico_process_document.rico_sf_ext_failed') as mock_ext_failed, \
+         patch('routes.rico_process_document.rico_sf_gen_start') as mock_gen_start, \
+         patch('routes.rico_process_document.rico_sf_gen_complete') as mock_gen_complete, \
+         patch('routes.rico_process_document.rico_sf_gen_failed') as mock_gen_failed, \
+         patch('routes.rico_process_document.rico_sf_update_history') as mock_update_history, \
+         patch('routes.rico_process_document.rico_sf_insert_output_artifact', return_value=1) as mock_insert_artifact, \
+         patch('routes.rico_process_document.rico_sf_fetch_email', return_value='user@verisk.com') as mock_fetch_email:
+        mock_conn = MagicMock()
+        mock_sf_cls.return_value.conn = mock_conn
+        yield {
+            'connection_class': mock_sf_cls,
+            'connection': mock_conn,
+            'get_status_ids': mock_status_ids,
+            'ext_start': mock_ext_start,
+            'ext_complete': mock_ext_complete,
+            'ext_failed': mock_ext_failed,
+            'gen_start': mock_gen_start,
+            'gen_complete': mock_gen_complete,
+            'gen_failed': mock_gen_failed,
+            'update_history': mock_update_history,
+            'insert_artifact': mock_insert_artifact,
+            'fetch_email': mock_fetch_email,
+        }
+
+
 class TestProcessDocumentRequest:
     """Test cases for ProcessDocumentRequest model"""
 
@@ -298,7 +335,7 @@ class TestRicoProcessDocumentEndpoint:
 class TestProcessLlmAndUpload:
     """Test cases for process_llm_and_upload background task"""
 
-    def test_extraction_phase_success(self, mock_chains, mock_load_document, mock_redis):
+    def test_extraction_phase_success(self, mock_chains, mock_load_document, mock_redis, mock_rico_sf, mock_aws_client):
         """Test successful extraction phase"""
         temp_file = "temp_test.pdf"
 
@@ -319,12 +356,20 @@ class TestProcessLlmAndUpload:
 
             # Verify chains was instantiated
             mock_chains.assert_called()
+
+            # Verify submission status was progressed through RICO Snowflake helpers
+            mock_rico_sf['ext_start'].assert_called()
+            mock_rico_sf['ext_complete'].assert_called()
+            mock_rico_sf['gen_start'].assert_called()
+            mock_rico_sf['gen_complete'].assert_called()
+            # Connection should be closed after processing completes
+            mock_rico_sf['connection'].close.assert_called()
         finally:
             loop.close()
             if os.path.exists(temp_file):
                 os.remove(temp_file)
 
-    def test_empty_document_handling(self, mock_load_document):
+    def test_empty_document_handling(self, mock_load_document, mock_rico_sf):
         """Test handling of empty document"""
         mock_load_document.return_value = []
 
@@ -341,11 +386,15 @@ class TestProcessLlmAndUpload:
                 entity_key="key",
                 submission_id=666
             )
+
+            # Should mark extraction as failed and never reach generation phase
+            mock_rico_sf['ext_failed'].assert_called_once_with(666, mock_rico_sf['connection'])
+            mock_rico_sf['gen_start'].assert_not_called()
         finally:
             if os.path.exists(temp_file):
                 os.remove(temp_file)
 
-    def test_s3_upload_results(self, mock_chains, mock_load_document, mock_redis):
+    def test_s3_upload_results(self, mock_chains, mock_load_document, mock_redis, mock_rico_sf):
         """Test that results are uploaded to S3"""
         with patch('routes.rico_process_document.AWSClass') as mock_aws:
             mock_s3_resource = MagicMock()
@@ -374,27 +423,30 @@ class TestProcessLlmAndUpload:
                 # Verify S3 put was called
                 if mock_s3_object.put.called:
                     assert True
+
+                # Verify the output artifact was recorded in Snowflake
+                mock_rico_sf['insert_artifact'].assert_called_once()
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
 
 
 class TestRicoSpecificBehavior:
-    """Test RICO-specific behavior - Snowflake operations deferred"""
+    """Test RICO-specific behavior - Snowflake status tracking and email notifications"""
 
     def test_no_snowflake_imports(self):
-        """Verify RICO endpoint does not import Snowflake functions"""
+        """Verify RICO endpoint does not import the non-RICO (v2) Snowflake functions"""
         import routes.rico_process_document as rico_module
 
-        # Verify sf_* functions are not imported
+        # Verify sf_* functions (non-RICO variants) are not imported
         assert not hasattr(rico_module, 'sf_ext_start')
         assert not hasattr(rico_module, 'sf_gen_complete')
         assert not hasattr(rico_module, 'sf_ext_failed')
         assert not hasattr(rico_module, 'sf_fetch_email')
 
-    def test_email_notification_deferred(self, mock_chains, mock_load_document, mock_redis):
-        """Verify email notification is deferred (not sent)"""
-        with patch('routes.rico_process_document.send_notification_email') as mock_send_email:
+    def test_email_notification_sent(self, mock_chains, mock_load_document, mock_redis, mock_rico_sf):
+        """Verify email notification is sent once processing succeeds"""
+        with patch('routes.rico_process_document.send_notification_email', new_callable=AsyncMock) as mock_send_email:
             temp_file = "temp_email.pdf"
             with open(temp_file, 'w') as f:
                 f.write("content")
@@ -414,8 +466,10 @@ class TestRicoSpecificBehavior:
                         submission_id=1002
                     )
 
-                    # Email notification should NOT be called
-                    mock_send_email.assert_not_called()
+                    # Email notification should be sent using the address fetched from RICO Snowflake
+                    mock_send_email.assert_called_once()
+                    assert mock_send_email.call_args[0][0] == 1002
+                    assert mock_send_email.call_args[0][1] == 'user@verisk.com'
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
