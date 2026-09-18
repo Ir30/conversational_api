@@ -9,7 +9,7 @@ env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:POR
                     'INDEX_NAME', 'ENV', 'SERVICE', 'BEDROCK_URL_ENDPOINT','BEDROCK_GUARDRAIL_ID','BEDROCK_GUARDRAIL_VERSION','RETRIEVED_DOCUMENT_SIZE',
                     'BEDROCK_HAIKU_4_5_MODEL_ID','APP_ID','VAULT_URL','REDIS:HOST','REDIS:PORT','REDIS_VAULT_PATH',
                     'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH',
-                    'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR',
+                    'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR','RICO_FROM_ADDR',
                     'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','TOKEN_EXPIRY','EVAL_API_URL','LLMOPS_SNS_URL','LLMOPS_S3_BUCKET','LLMOPS_S3_PREFIX']
 
 def load_properties_configuration_file():
@@ -63,6 +63,7 @@ smtp_host = env_variable['SMTP_HOST']
 smtp_port = env_variable['SMTP_PORT']
 front_end_url = env_variable['FRONT_END_URL']
 from_addr = env_variable['FROM_ADDR']
+rico_from_addr = env_variable['RICO_FROM_ADDR']
 eval_app_id = env_variable['EVAL_APP_ID']
 eval_vault_path = env_variable['EVAL_VAULT_PATH']
 eval_token_url = env_variable['EVAL_TOKEN_URL']
