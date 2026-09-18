@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 
 # Hardcoded on purpose: isolated OAuth smoke-test path for this endpoint only,
 # separate from sfHelper.Snowflake (Vault/password) used everywhere else in the app.
-SF_OAUTH_VAULT_PATH = 'application/TechnologyOperationsBatch/Snowflake_Oauth'
+SF_OAUTH_VAULT_PATH = 'application/RiskAndComplianceAPI/Snowflake/Test'
+SF_RICO_WH = 'RICO_TEST_WH'
 SF_OAUTH_ROLE = 'RICO_TEST_ROLE'
 OKTA_TOKEN_URL = 'https://verisk.okta.com/oauth2/aus19cu1y0ahSbfWN0x8/v1/token'
 OKTA_JWKS_URL = 'https://verisk.okta.com/oauth2/aus19cu1y0ahSbfWN0x8/v1/keys'
@@ -87,7 +88,7 @@ def _get_oauth_snowflake_connection():
         authenticator="oauth",
         token=token['access_token'],
         database=config.sf_database,
-        warehouse=config.sf_wh,
+        warehouse=SF_RICO_WH,
         role=SF_OAUTH_ROLE,
     )
 
