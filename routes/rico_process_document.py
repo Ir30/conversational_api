@@ -11,12 +11,12 @@ from src.auth.aws import AWSClass
 from src.services.chains import Chains
 from src.db.redisHelper import RedisHelper
 from src.utils.helper import load_document
-# Snowflake helper imports removed - RICO schema integration to be implemented separately
-# from src.db.sfHelper import sf_ext_start, sf_ext_failed, sf_ext_complete, sf_gen_start, sf_gen_failed, sf_gen_complete, sf_update_history, sf_fetch_email
+from src.db.rico_sf_helper import RicoSnowflake, rico_sf_ext_complete, rico_sf_ext_failed, rico_sf_ext_start, rico_sf_gen_complete, rico_sf_gen_failed,rico_sf_gen_start, rico_sf_get_status_ids, rico_sf_insert_output_artifact, rico_sf_update_history, rico_sf_fetch_email
 from src.services.email_notification import send_notification_email
 from src.utils.eval import eval_reason, extract_kb_filenames, extract_kb_metadata, add_faithfulness_to_docs, filter_by_faithfulness, sort_by_relevance_score
 from src.utils.citations import inject_citations
 from src.config import config
+from src.config.config import rico_from_addr
 
 #DEBUG ONLY - Uncomment to enable LLM interaction logging (DO NOT PUSH)
 # from routes.debug_llm_logger import LLMDebugLogger
@@ -67,26 +67,43 @@ async def rico_process_document(request: ProcessDocumentRequest, background_task
 
 
 def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None):
+    rico_connection = RicoSnowflake().conn
+    try:
+        return _process_llm_and_upload(
+            temp_file_path,
+            bucket,
+            output_s3_path,
+            entity_key,
+            submission_id,
+            retry_from_generation,
+            extracted_questions,
+            rico_connection,
+        )
+    finally:
+        rico_connection.close()
+
+
+def _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None, rico_sf_connection=None):
     extraction_complete = False
     questions = None
 
     try:
         # Skip extraction if retrying from generation phase
         if not retry_from_generation:
-            # Snowflake status update removed - RICO schema integration pending
-            # sf_ext_start(submission_id)
-            # sf_update_history(submission_id)
+            from_status_id, to_status_id = rico_sf_get_status_ids(
+                submission_id,
+                "AI_EXT_START",
+                rico_sf_connection,
+            )
+            rico_sf_ext_start(submission_id, rico_sf_connection)
+            rico_sf_update_history(submission_id, from_status_id, to_status_id, rico_sf_connection)
 
             docs = load_document(temp_file_path)
             if not docs:
                 logger.error("Loaded document is empty.")
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_ext_failed(submission_id)
+                rico_sf_ext_failed(submission_id, rico_sf_connection)
                 return
             extracted_text = "\n\n".join([doc.page_content for doc in docs])
-            # sf_ext_complete(submission_id)
-            # sf_update_history(submission_id)
-            # extraction_complete = True
 
             # Extract questions
             import asyncio
@@ -96,10 +113,13 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             try:
                 questions_result = loop.run_until_complete(Chains().extract_questions_from_document(temp_file_path))
                 questions = json.loads(questions_result)
-                # print(questions)
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_ext_complete(submission_id)
-                # sf_update_history(submission_id)
+                from_status_id, to_status_id = rico_sf_get_status_ids(
+                    submission_id,
+                    "AI_EXT_COMPLETE",
+                    rico_sf_connection,
+                )
+                rico_sf_ext_complete(submission_id, rico_sf_connection)
+                rico_sf_update_history(submission_id, from_status_id, to_status_id, rico_sf_connection)
                 extraction_complete = True
 
                 # Save extracted questions to a temporary file for potential retry
@@ -110,8 +130,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
 
             except Exception as e:
                 logger.error(f"Error during question extraction: {e}")
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_ext_failed(submission_id)
+                rico_sf_ext_failed(submission_id, rico_sf_connection)
                 raise
         else:
             # Retry scenario - use provided questions or load from backup
@@ -127,21 +146,18 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                     logger.info(f"Loaded questions from backup: {questions_backup_path}")
                 except FileNotFoundError:
                     logger.error("No backup questions found and none provided. Cannot retry.")
-                    # Snowflake status update removed - RICO schema integration pending
-                    # sf_gen_failed(submission_id)
+                    rico_sf_gen_failed(submission_id, rico_sf_connection)
                     return
                 except Exception as e:
                     logger.error(f"Error loading backup questions: {e}")
-                    # Snowflake status update removed - RICO schema integration pending
-                    # sf_gen_failed(submission_id)
+                    rico_sf_gen_failed(submission_id, rico_sf_connection)
                     return
 
             # Load documents for question answering
             docs = load_document(temp_file_path)
             if not docs:
                 logger.error("Loaded document is empty during retry.")
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_gen_failed(submission_id)
+                rico_sf_gen_failed(submission_id, rico_sf_connection)
                 return
 
             import asyncio
@@ -150,9 +166,13 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             extraction_complete = True
 
         # Generation phase starts here
-        # Snowflake status update removed - RICO schema integration pending
-        # sf_gen_start(submission_id)
-        # sf_update_history(submission_id)
+        from_status_id, to_status_id = rico_sf_get_status_ids(
+            submission_id,
+            "AI_GEN_START",
+            rico_sf_connection,
+        )
+        rico_sf_gen_start(submission_id, rico_sf_connection)
+        rico_sf_update_history(submission_id, from_status_id, to_status_id, rico_sf_connection)
 
         chains = Chains()
         answers = []
@@ -330,26 +350,57 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
         aws = AWSClass()
         session = aws.get_boto3_session() if hasattr(aws, "get_boto3_session") else aws.session
         s3_resource = session.resource('s3', region_name=aws.region, verify=False)
-        output_s3_path = output_s3_path.replace(bucket + '/',"")
-        s3object = s3_resource.Object(bucket, output_s3_path)
+        bucket_prefix = f"{bucket}/"
+        output_object_key = (
+            output_s3_path[len(bucket_prefix):]
+            if output_s3_path.startswith(bucket_prefix)
+            else output_s3_path
+        )
+        artifact_s3_path = f"{bucket}/{output_object_key}"
+        s3object = s3_resource.Object(bucket, output_object_key)
         s3object.put(Body=bytes(answers_json.encode('UTF-8')))
 
-        # Snowflake status update and email notification removed - RICO schema integration pending
-        # sf_gen_complete(submission_id)
-        # sf_update_history(submission_id)
-        # document_name, email_id = sf_fetch_email(submission_id)
-        # logger.info(f"Email fetched for submission_id {submission_id}: {email_id} with file_name: {document_name}")
+        from_status_id, to_status_id = rico_sf_get_status_ids(
+            submission_id,
+            "AI_GEN_COMPLETE",
+            rico_sf_connection,
+        )
+        rico_sf_gen_complete(submission_id, rico_sf_connection)
+        rico_sf_update_history(submission_id, from_status_id, to_status_id, rico_sf_connection)
+        artifact_rows = rico_sf_insert_output_artifact(
+            submission_id,
+            os.path.basename(output_object_key),
+            artifact_s3_path,
+            rico_sf_connection,
+        )
+        if artifact_rows != 1:
+            raise RuntimeError(
+                f"Failed to insert RICO output artifact for submission "
+                f"{submission_id}; affected rows: {artifact_rows}"
+            )
+
+        email_id = rico_sf_fetch_email(submission_id, rico_sf_connection)
+        logger.info("Email fetched for submission_id %s: %s", submission_id, email_id)
 
         # Extract document name from output path (without extension)
-        # document_name = os.path.splitext(os.path.basename(output_s3_path))[0]
-        # try:
-        #     loop.run_until_complete(send_notification_email(submission_id, email_id, document_name))
-        # except Exception as email_error:
-        #     logger.error(f"Failed to send notification email: {email_error}")
-        #     # Process already succeeded, just log and continue
+        document_name = os.path.splitext(os.path.basename(output_object_key))[0]
+        try:
+            loop.run_until_complete(
+                send_notification_email(
+                    submission_id,
+                    email_id,
+                    document_name,
+                    sender_address=rico_from_addr,
+                )
+            )
+        except Exception as email_error:
+            logger.error(f"Failed to send notification email: {email_error}")
+            # Processing and database updates already succeeded.
 
-        logger.info(f"Background LLM processing complete. Uploaded answers to S3: {output_s3_path}")
-        logger.info(f"Email notification deferred - to be implemented with RICO schema integration")
+        logger.info(
+            "Background LLM processing complete. Uploaded answers to S3: %s",
+            artifact_s3_path,
+        )
 
         # Clean up backup files on success
         try:
@@ -367,18 +418,13 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             logger.info("Extraction was successful, retrying from generation phase...")
             try:
                 # Attempt retry from generation phase
-                return process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True, extracted_questions=questions)
+                return _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=True, extracted_questions=questions, rico_sf_connection=rico_sf_connection)
             except Exception as retry_e:
                 logger.error(f"Retry also failed: {retry_e}")
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_gen_failed(submission_id)
+                rico_sf_gen_failed(submission_id, rico_sf_connection)
         else:
             # Extraction failed or this is already a retry
             if not extraction_complete:
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_ext_failed(submission_id)
-                pass
+                rico_sf_ext_failed(submission_id, rico_sf_connection)
             else:
-                # Snowflake status update removed - RICO schema integration pending
-                # sf_gen_failed(submission_id)
-                pass
+                rico_sf_gen_failed(submission_id, rico_sf_connection)
