@@ -15,6 +15,7 @@ from routes.chat import router as chat_router
 from routes.user import router as user_router
 from routes import chat, process_document, extraction
 from routes import process_document_v2, rico_process_document
+from routes import sf_connection_test
 
 print(config.index_name)
 
@@ -36,6 +37,7 @@ app.include_router(user_router)
 app.include_router(extraction.router, tags=["extraction"])
 app.include_router(process_document_v2.router, tags=["process_document_v2"])
 app.include_router(rico_process_document.router, tags=["rico_process_document"])
+app.include_router(sf_connection_test.router, tags=["sf_connection_test"])
 
     
 app.add_middleware(
