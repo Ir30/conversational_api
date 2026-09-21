@@ -1,7 +1,9 @@
 import logging
-import os
 
+import jwt
+import requests
 import snowflake.connector
+from jwt.exceptions import ExpiredSignatureError, InvalidAudienceError, InvalidSignatureError
 
 from src.config import config
 from src.auth.aws import AWSClass
@@ -12,38 +14,55 @@ logger = logging.getLogger(__name__)
 
 class RicoSnowflake:
     def __init__(self, aws_class=None):
-        is_local = os.getenv("ENVIRONMENT", "").lower() == "local"
-        sf_user = None
-        sf_password = None
+        response = VaultApi(aws_class or AWSClass()).get_kv(
+            config.rico_sf_oauth_vault_path
+        )
+        if not response.ok:
+            raise ValueError(
+                f"RICO Snowflake OAuth Vault lookup failed with status "
+                f"{response.status_code}: {response.text[:500]}"
+            )
+        credentials = response.json().get("data", {}).get("data", {}).get("credentials", {})
+        client_id = credentials.get("client_id")
+        client_secret = credentials.get("client_secret")
+        if not client_id or not client_secret:
+            raise ValueError("RICO Snowflake OAuth credentials not found in Vault response")
 
-        if not is_local:
-            try:
-                aws_class = aws_class or AWSClass()
-                response = VaultApi(aws_class).get_kv(
-                    config.env_variable.get("SF_VAULT_PATH")
-                )
-                credentials = (
-                    response.json()
-                    .get("data", {})
-                    .get("data", {})
-                    .get("credentials", {})
-                )
-                sf_user = credentials.get("username")
-                sf_password = credentials.get("password")
-            except Exception as error:
-                logger.info("Failed to fetch RICO Snowflake credentials: %s", error)
+        token_response = requests.post(
+            config.rico_sf_okta_token_url,
+            headers={"Content-type": "application/x-www-form-urlencoded;charset=UTF-8"},
+            data={
+                "grant_type": "client_credentials",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "scope": "session:role-any",
+            },
+        )
+        token_response.raise_for_status()
+        token = token_response.json()
 
-        if is_local or not sf_user or not sf_password:
-            sf_user = config.sf_user
-            sf_password = config.sf_password
+        try:
+            jwks_client = jwt.PyJWKClient(config.rico_sf_okta_jwks_url)
+            signing_key = jwks_client.get_signing_key_from_jwt(token["access_token"])
+            claims = jwt.decode(
+                token["access_token"],
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=config.rico_sf_okta_audience,
+                issuer=config.rico_sf_okta_issuer,
+            )
+        except (ExpiredSignatureError, InvalidAudienceError, InvalidSignatureError) as error:
+            logger.error("RICO Snowflake OAuth JWT verification failed: %s", error)
+            raise
 
         self.conn = snowflake.connector.connect(
             account=config.sf_account,
-            user=sf_user,
-            password=sf_password,
-            role=config.sf_role,
-            warehouse=config.sf_wh,
+            user=claims["snowflake_username"],
+            authenticator="oauth",
+            token=token["access_token"],
             database=config.sf_database,
+            role=config.rico_sf_role,
+            warehouse=config.rico_sf_wh,
             schema="RICO",
         )
 
@@ -58,7 +77,6 @@ def rico_sf_get_status_ids(submission_id, status_code, connection=None):
     connection, owns_connection = _resolve_connection(connection)
     cursor = None
     try:
-        connection = RicoSnowflake().conn
         cursor = connection.cursor()
         cursor.execute(
             f"""
