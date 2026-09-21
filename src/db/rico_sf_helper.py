@@ -1,4 +1,5 @@
 import logging
+import os
 
 import jwt
 import requests
@@ -14,6 +15,30 @@ logger = logging.getLogger(__name__)
 
 class RicoSnowflake:
     def __init__(self, aws_class=None):
+        # Determine environment - check if we're in local development
+        is_local = os.getenv('ENVIRONMENT', '').lower() == 'local'
+        
+        # If local, use direct credentials from config (already loaded from dev.env at app startup)
+        if is_local:
+            sf_user = config.sf_user
+            sf_password = config.sf_password
+            
+            if not sf_user or not sf_password:
+                raise ValueError("RICO Snowflake local credentials (SF_USER, SF_PASSWORD) not found in dev.env")
+            
+            self.conn = snowflake.connector.connect(
+                account=config.sf_account,
+                user=sf_user,
+                password=sf_password,
+                role=config.sf_role,
+                warehouse=config.sf_wh,
+                database=config.sf_database,
+                schema="RICO",
+            )
+            logger.info("RICO Snowflake connection established using local credentials")
+            return
+        
+        # OAuth flow for non-local environments
         response = VaultApi(aws_class or AWSClass()).get_kv(
             config.rico_sf_oauth_vault_path
         )

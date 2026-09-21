@@ -15,6 +15,8 @@ import logging
 import re
 import json
 from src.utils.process_docs_prompts import MULTIPLE_CHOICE_PROMPT, TEXT_PROMPT
+from src.utils.citations import inject_citations
+from src.utils.eval import extract_kb_metadata, filter_by_faithfulness, sort_by_relevance_score
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,31 @@ class QueryEngine():
         result_["answer"] = answer
         if "answer" in result_:
             memory += "\nAssistant: {}\n".format(result_["answer"])
+        
+        # Extract KB metadata and apply citations if available
+        kb_metadata = None
+        try:
+            if retriver_response:
+                retriver_response_sorted = sort_by_relevance_score(retriver_response) if hasattr(retriver_response, '__iter__') else retriver_response
+                high_faithfulness_docs = filter_by_faithfulness(retriver_response_sorted, min_faithfulness=6) if retriver_response_sorted else []
+                kb_source_docs = high_faithfulness_docs if high_faithfulness_docs else retriver_response_sorted
+                displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
+                kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3) if displayed_kb_docs else None
+                
+                # Apply citations if KB metadata is available
+                if kb_metadata and len(kb_metadata) == len(displayed_kb_docs):
+                    try:
+                        result_["answer"] = await inject_citations(query, result_["answer"], displayed_kb_docs)
+                    except Exception as cite_error:
+                        logger.error(f"Error applying citations: {cite_error}")
+                        # Continue with answer and KB metadata intact
+        except Exception as e:
+            logger.error(f"Error extracting KB metadata: {e}")
+            kb_metadata = None
+        
+        # Always include knowledge_base in response (either with metadata or None)
+        result_["knowledge_base"] = kb_metadata
+        
         et = time.time()
         logger.info("RAG chain completed in {} seconds.".format(et - st))
         result_["status_code"] = 200

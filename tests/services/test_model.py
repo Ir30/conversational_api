@@ -381,3 +381,165 @@ class TestChat:
 
         assert len(results) == 2
         assert all(r['status_code'] == 200 for r in results)
+
+
+# ============================================================================
+# QueryEngine Citation and KB Metadata Tests
+# ============================================================================
+
+class TestQueryEngineCitationsAndKBMetadata:
+    """Test citation injection and KB metadata extraction in QueryEngine.query()"""
+
+    def test_query_returns_kb_metadata_when_docs_available(self, mock_config, mock_chains):
+        """Test that query returns knowledge_base field when source docs are available"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=[
+                 {'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'}
+             ]):
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                assert 'knowledge_base' in result
+                assert result['knowledge_base'] is not None
+                assert len(result['knowledge_base']) == 1
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_returns_none_kb_metadata_when_no_docs(self, mock_config, mock_chains):
+        """Test that query returns None for knowledge_base when no source docs available"""
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[]), \
+             patch('src.services.model.extract_kb_metadata', return_value=None):
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                assert 'knowledge_base' in result
+                assert result['knowledge_base'] is None
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_applies_citations_when_kb_metadata_available(self, mock_config, mock_chains):
+        """Test that query applies citations to answer when KB metadata is available"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
+        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'}]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock, return_value='Answer with [1] citations') as mock_inject:
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # inject_citations should be called when KB metadata is available and complete
+                mock_inject.assert_called_once()
+                assert result['answer'] == 'Answer with [1] citations'
+                assert result['knowledge_base'] == kb_metadata
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_no_citations_when_kb_metadata_incomplete(self, mock_config, mock_chains):
+        """Test that query doesn't apply citations when KB metadata count doesn't match docs"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
+        # Return 1 doc but 2 metadata items (mismatch)
+        kb_metadata = [
+            {'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'},
+            {'s3_path': 's3://bucket/test2.pdf', 'filename': 'test2.pdf'}
+        ]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock) as mock_inject:
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # inject_citations should not be called when metadata count doesn't match docs count
+                mock_inject.assert_not_called()
+                assert result['knowledge_base'] == kb_metadata
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_handles_citation_injection_error(self, mock_config, mock_chains):
+        """Test that query gracefully handles errors in citation injection"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
+        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'}]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock, 
+                   side_effect=Exception("Citation error")):
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                # Even if citation fails, the query should succeed and return the original answer
+                assert result['status_code'] == 200
+                assert 'answer' in result
+                assert result['knowledge_base'] == kb_metadata
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)

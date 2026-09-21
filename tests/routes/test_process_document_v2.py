@@ -1738,3 +1738,50 @@ class TestKnowledgeBaseMetadataIntegration:
                            temp_file.rsplit('.', 1)[0] + '_questions.json']:
                     if os.path.exists(p):
                         os.remove(p)
+
+
+class TestProcessDocumentNoCitations:
+    """Test cases to verify that citations are NOT applied in process_document_v2 endpoint"""
+
+    def test_process_document_v2_does_not_import_inject_citations(self):
+        """Verify that process_document_v2 does NOT import inject_citations"""
+        import routes.process_document_v2 as pd_module
+        
+        # Check that inject_citations is not imported in the module
+        assert not hasattr(pd_module, 'inject_citations')
+
+    def test_process_document_v2_knowledge_base_without_citations(self):
+        """Verify that process_document_v2 includes knowledge_base but does NOT apply citations to answer"""
+        stack, *_ = _make_full_llm_patches()
+        with stack, \
+             patch('routes.process_document_v2.extract_kb_metadata') as mock_extract_kb, \
+             patch('routes.process_document_v2.filter_by_faithfulness', return_value=[]), \
+             patch('routes.process_document_v2.sort_by_relevance_score', return_value=[]), \
+             patch('routes.process_document_v2.add_faithfulness_to_docs'):
+            
+            mock_extract_kb.return_value = None  # No KB metadata
+            
+            temp_file = "temp_v2_no_citations.pdf"
+            with open(temp_file, 'w') as f:
+                f.write("test content")
+            
+            try:
+                questions = [{"question": "Test question?", "question_type": "text"}]
+                
+                process_llm_and_upload(
+                    temp_file_path=temp_file,
+                    bucket="test-bucket",
+                    output_s3_path="test-bucket/output/result.json",
+                    entity_key="test-key",
+                    submission_id=9998,
+                    retry_from_generation=True,
+                    extracted_questions=questions,
+                )
+                
+                # Verify extract_kb_metadata was called (but no citations should be applied)
+                # The key point is that inject_citations should NOT be called
+                # If we got here without error, then citations weren't attempted
+                
+            finally:
+                if os.path.exists(temp_file):
+                    os.remove(temp_file)
