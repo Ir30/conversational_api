@@ -14,7 +14,6 @@ from src.utils.helper import load_document
 from src.db.rico_sf_helper import RicoSnowflake, rico_sf_ext_complete, rico_sf_ext_failed, rico_sf_ext_start, rico_sf_gen_complete, rico_sf_gen_failed,rico_sf_gen_start, rico_sf_get_status_ids, rico_sf_insert_output_artifact, rico_sf_update_history, rico_sf_fetch_email
 from src.services.email_notification import send_notification_email
 from src.utils.eval import eval_reason, extract_kb_filenames, extract_kb_metadata, add_faithfulness_to_docs, filter_by_faithfulness, sort_by_relevance_score
-from src.utils.citations import inject_citations
 from src.config import config
 from src.config.config import rico_from_addr
 
@@ -324,9 +323,6 @@ def _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, 
             displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
             kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3) if displayed_kb_docs else None
             answer_obj["knowledge_base"] = kb_metadata  # Will be list like [{"s3_path": "...", "filename": "..."}] or None
-            if question_type == "text" and answer_obj["answered"] and kb_metadata and len(kb_metadata) == len(displayed_kb_docs):
-                answer = loop.run_until_complete(inject_citations(question_text, answer, displayed_kb_docs))
-                answer_obj["answer"] = answer
 
             #DEBUG ONLY - Uncomment to log LLM interactions (DO NOT PUSH)
             # debug_logger.log_interaction(question_text, answer, retriver_response_sorted)

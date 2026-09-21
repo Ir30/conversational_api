@@ -116,5 +116,61 @@ class TestChatEndpoint(unittest.TestCase):
 			response = client.post('/chat', json={'user_prompt': 'cause error', 'user_id': 'test_user'})
 		self.assertEqual(response.status_code, 500)
 
+	@patch('routes.chat.Chat')
+	def test_chat_with_knowledge_base_metadata(self, mock_chat):
+		"""Test that knowledge_base field is included in response when available."""
+		mock_instance = MagicMock()
+		kb_metadata = [
+			{'s3_path': 's3://bucket/file1.pdf', 'filename': 'Document 1'},
+			{'s3_path': 's3://bucket/file2.pdf', 'filename': 'Document 2'}
+		]
+		mock_instance.converse = AsyncMock(return_value={
+			'answer': 'The answer with [1] citations [2] here.',
+			'knowledge_base': kb_metadata,
+			'status_code': 200
+		})
+		mock_chat.return_value = mock_instance
+
+		response = client.post('/chat', json={'user_prompt': 'What is AI?', 'user_id': 'test_user'})
+		self.assertEqual(response.status_code, 200)
+		body = response.json()
+		self.assertEqual(body.get('answer'), 'The answer with [1] citations [2] here.')
+		self.assertIn('knowledge_base', body)
+		self.assertEqual(body.get('knowledge_base'), kb_metadata)
+		self.assertEqual(len(body['knowledge_base']), 2)
+
+	@patch('routes.chat.Chat')
+	def test_chat_without_knowledge_base_metadata(self, mock_chat):
+		"""Test that knowledge_base field is not included when None."""
+		mock_instance = MagicMock()
+		mock_instance.converse = AsyncMock(return_value={
+			'answer': 'The answer without citations.',
+			'status_code': 200
+		})
+		mock_chat.return_value = mock_instance
+
+		response = client.post('/chat', json={'user_prompt': 'What is AI?', 'user_id': 'test_user'})
+		self.assertEqual(response.status_code, 200)
+		body = response.json()
+		self.assertEqual(body.get('answer'), 'The answer without citations.')
+		# knowledge_base should not be in the response if not provided
+		self.assertNotIn('knowledge_base', body)
+
+	@patch('routes.chat.Chat')
+	def test_chat_with_empty_knowledge_base(self, mock_chat):
+		"""Test that empty knowledge_base is not included in response."""
+		mock_instance = MagicMock()
+		mock_instance.converse = AsyncMock(return_value={
+			'answer': 'The answer.',
+			'knowledge_base': None,
+			'status_code': 200
+		})
+		mock_chat.return_value = mock_instance
+
+		response = client.post('/chat', json={'user_prompt': 'What is AI?', 'user_id': 'test_user'})
+		self.assertEqual(response.status_code, 200)
+		body = response.json()
+		self.assertNotIn('knowledge_base', body)
+
 if __name__ == '__main__':
 	unittest.main()

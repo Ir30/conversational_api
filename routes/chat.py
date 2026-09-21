@@ -37,6 +37,10 @@ async def chat_endpoint(request: ChatModel):
             "answer": res.get('answer'),
         }
         
+        # Include knowledge_base if available
+        if 'knowledge_base' in res and res['knowledge_base']:
+            body['knowledge_base'] = res['knowledge_base']
+        
         if res['status_code'] == 400:
             logger.info("400 Bad Request")
             return ResponseHandler.create_invalid_response(body)
