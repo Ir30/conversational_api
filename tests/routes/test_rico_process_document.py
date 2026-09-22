@@ -86,6 +86,9 @@ from routes.rico_process_document import (
     process_llm_and_upload,
     ProcessDocumentRequest
 )
+from src.db.rico_sf_helper import RicoSnowflake
+import src.db.rico_sf_helper as rico_sf_helper
+from src.config.config import rico_from_addr
 
 
 @pytest.fixture
@@ -369,6 +372,41 @@ class TestProcessLlmAndUpload:
             if os.path.exists(temp_file):
                 os.remove(temp_file)
 
+    def test_reuses_one_rico_connection_for_processing(self, mock_chains, mock_load_document, mock_redis, mock_rico_sf, mock_aws_client):
+        """All RICO database operations in one processing run share one connection."""
+        temp_file = "temp_shared_connection.pdf"
+        with open(temp_file, 'w') as f:
+            f.write("content")
+
+        try:
+            process_llm_and_upload(
+                temp_file_path=temp_file,
+                bucket="bucket",
+                output_s3_path="bucket/output/shared.json",
+                entity_key="key",
+                submission_id=1003,
+            )
+
+            connection = mock_rico_sf['connection']
+            mock_rico_sf['connection_class'].assert_called_once_with()
+            for helper in (
+                mock_rico_sf['get_status_ids'],
+                mock_rico_sf['ext_start'],
+                mock_rico_sf['ext_complete'],
+                mock_rico_sf['gen_start'],
+                mock_rico_sf['gen_complete'],
+                mock_rico_sf['update_history'],
+                mock_rico_sf['insert_artifact'],
+                mock_rico_sf['fetch_email'],
+            ):
+                assert any(
+                    call_args.args and connection in call_args.args
+                    for call_args in helper.call_args_list
+                )
+        finally:
+            if os.path.exists(temp_file):
+                os.remove(temp_file)
+
     def test_empty_document_handling(self, mock_load_document, mock_rico_sf):
         """Test handling of empty document"""
         mock_load_document.return_value = []
@@ -470,9 +508,105 @@ class TestRicoSpecificBehavior:
                     mock_send_email.assert_called_once()
                     assert mock_send_email.call_args[0][0] == 1002
                     assert mock_send_email.call_args[0][1] == 'user@verisk.com'
+                    assert mock_send_email.call_args.kwargs['sender_address'] == rico_from_addr
+                    assert mock_send_email.call_args.kwargs['template_name'] == 'rico_email_template.html'
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
+
+
+class TestRicoSnowflakeOAuth:
+    def test_vault_okta_jwt_oauth_connection(self):
+        """RICO Snowflake uses Vault OAuth credentials and an Okta JWT token."""
+        vault_response = MagicMock(
+            ok=True,
+            status_code=200,
+            text="ok",
+        )
+        vault_response.json.return_value = {
+            "data": {
+                "data": {
+                    "credentials": {
+                        "client_id": "rico-client",
+                        "client_secret": "rico-secret",
+                    }
+                }
+            }
+        }
+        token_response = MagicMock()
+        token_response.json.return_value = {"access_token": "access-token"}
+        signing_key = MagicMock()
+        signing_key.key = "public-key"
+        aws_class = MagicMock()
+        connection = MagicMock()
+
+        with patch.dict(os.environ, {"ENVIRONMENT": "prod"}, clear=True), \
+             patch.object(rico_sf_helper.config, "rico_sf_oauth_vault_path", "rico/vault"), \
+             patch.object(rico_sf_helper.config, "rico_sf_okta_token_url", "https://okta/token"), \
+             patch.object(rico_sf_helper.config, "rico_sf_okta_jwks_url", "https://okta/keys"), \
+             patch.object(rico_sf_helper.config, "rico_sf_okta_audience", "snowflake-audience"), \
+             patch.object(rico_sf_helper.config, "rico_sf_okta_issuer", "https://okta/issuer"), \
+             patch.object(rico_sf_helper.config, "sf_account", "rico-account"), \
+             patch.object(rico_sf_helper.config, "sf_database", "rico-db"), \
+             patch.object(rico_sf_helper.config, "rico_sf_role", "rico-role"), \
+             patch.object(rico_sf_helper.config, "rico_sf_wh", "rico-warehouse"), \
+             patch("src.db.rico_sf_helper.VaultApi") as vault_api, \
+             patch("src.db.rico_sf_helper.requests.post", return_value=token_response) as post, \
+             patch("src.db.rico_sf_helper.jwt.PyJWKClient") as jwks_client, \
+             patch("src.db.rico_sf_helper.jwt.decode", return_value={"snowflake_username": "rico-user"}) as decode, \
+             patch("src.db.rico_sf_helper.snowflake.connector.connect", return_value=connection) as connect:
+            vault_api.return_value.get_kv.return_value = vault_response
+            jwks_client.return_value.get_signing_key_from_jwt.return_value = signing_key
+
+            result = RicoSnowflake(aws_class=aws_class)
+
+        assert result.conn is connection
+        vault_api.return_value.get_kv.assert_called_once_with("rico/vault")
+        post.assert_called_once_with(
+            "https://okta/token",
+            headers={"Content-type": "application/x-www-form-urlencoded;charset=UTF-8"},
+            data={
+                "grant_type": "client_credentials",
+                "client_id": "rico-client",
+                "client_secret": "rico-secret",
+                "scope": "session:role-any",
+            },
+        )
+        jwks_client.assert_called_once_with("https://okta/keys")
+        decode.assert_called_once_with(
+            "access-token",
+            "public-key",
+            algorithms=["RS256"],
+            audience="snowflake-audience",
+            issuer="https://okta/issuer",
+        )
+        connect.assert_called_once_with(
+            account="rico-account",
+            user="rico-user",
+            authenticator="oauth",
+            token="access-token",
+            database="rico-db",
+            role="rico-role",
+            warehouse="rico-warehouse",
+            schema="RICO",
+        )
+
+    def test_missing_vault_oauth_credentials_fails(self):
+        """Missing Vault OAuth credentials must not create a Snowflake connection."""
+        vault_response = MagicMock(ok=True, status_code=200, text="ok")
+        vault_response.json.return_value = {"data": {"data": {"credentials": {}}}}
+        aws_class = MagicMock()
+
+        with patch.dict(os.environ, {"ENVIRONMENT": "prod"}, clear=True), \
+             patch.object(rico_sf_helper.config, "rico_sf_oauth_vault_path", "rico/vault"), \
+             patch("src.db.rico_sf_helper.VaultApi") as vault_api, \
+             patch("src.db.rico_sf_helper.snowflake.connector.connect") as connect:
+            vault_api.return_value.get_kv.return_value = vault_response
+
+            with pytest.raises(ValueError, match="OAuth credentials not found"):
+                RicoSnowflake(aws_class=aws_class)
+
+        connect.assert_not_called()
 
 
 class TestRegressionProcessDocumentV2:

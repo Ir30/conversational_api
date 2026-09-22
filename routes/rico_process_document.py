@@ -387,6 +387,7 @@ def _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, 
                     email_id,
                     document_name,
                     sender_address=rico_from_addr,
+                    template_name="rico_email_template.html",
                 )
             )
         except Exception as email_error:

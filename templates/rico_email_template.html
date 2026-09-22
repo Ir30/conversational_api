@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" xml:lang="en">
+
+<head>
+    <title>Security Questionnaire Notification</title>
+    <style>
+        .page-header-inner {
+            display: flex;
+            flex-direction: row;
+            background-position-y: -5px;
+            padding-left: 1em;
+        }
+
+        .app-name {
+            margin-left: 0;
+            margin-right: 70px;
+            line-height: 70px;
+            font-size: 16px;
+            font-weight: 700;
+            font-family: "Roboto", Arial, sans-serif;
+            text-transform: uppercase;
+            color: #c5e7ff;
+            white-space: nowrap;
+        }
+
+        .navbar {
+            background: 245px center #1f1f1f;
+            margin-bottom: 2em;
+            background-color: #1f1f1f;
+            height: 4em;
+        }
+    </style>
+</head>
+
+<body>
+    <div class=navbar>
+        <div class=page-header-inner>
+            <div class=app-name>&nbsp;&nbsp;Risk and Compliance</div>
+        </div>
+    </div>
+    Dear User,
+    <br />
+    <br />
+    <p>Your questionnaire "<strong>{{ document_name }}</strong>" has been processed and is now ready.</p>
+    <br />
+    <!--
+    Click <a href="{{ APPROVAL_LINK }}">here</a> to view the questionnaire.
+    <br />
+    -->
+</body>
+ 
+</html>
