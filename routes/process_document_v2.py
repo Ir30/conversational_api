@@ -62,6 +62,7 @@ async def process_document(request: ProcessDocumentRequest, background_tasks: Ba
         logger.error(f"Error in process_document endpoint: {e}")
         traceback.print_exc()
         return ResponseHandler.create_internal_server_error_response(str(e))
+    
 
 def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None):
     extraction_complete = False
@@ -289,7 +290,8 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
             
             # If we have high-faithfulness docs, use them; otherwise fall back to top 3 by relevance
             kb_source_docs = high_faithfulness_docs if high_faithfulness_docs else retriver_response_sorted
-            kb_metadata = extract_kb_metadata(kb_source_docs, max_docs=3) if kb_source_docs else None
+            displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
+            kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3) if displayed_kb_docs else None
             answer_obj["knowledge_base"] = kb_metadata  # Will be list like [{"s3_path": "...", "filename": "..."}] or None
 
             #DEBUG ONLY - Uncomment to log LLM interactions (DO NOT PUSH)

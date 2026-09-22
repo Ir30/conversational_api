@@ -1,3 +1,4 @@
+from llmops_observability import track_llm_call
 from src.utils import prompts, extraction_prompt, Ext_prompt2, short_ext_prompt
 from src.config import config
 from langchain_aws import ChatBedrock
@@ -68,9 +69,10 @@ class Chains:
                                         )
 
     def format_docs(self, docs):
-        return "\n\n".join(doc.page_content for doc in docs)    
-    
-    def question_answer(self,retriver_docs, question, memory, verbose=True):
+        return "\n\n".join(doc.page_content for doc in docs)  
+      
+    @track_llm_call()
+    async def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
         #print retereived docs
         # print(retriver)
@@ -83,7 +85,7 @@ class Chains:
                     | self.haiku_4_5_model
                     | StrOutputParser()
             )
-            return rag_chain_from_docs.ainvoke(question)
+            return await rag_chain_from_docs.ainvoke(question)
         else:
             prompt = self.prompts.QUESTION_ANSWER_PROMPT2   
             rag_chain_from_docs = (
@@ -92,7 +94,7 @@ class Chains:
                     | self.haiku_4_5_model
                     | StrOutputParser()
             )
-            return rag_chain_from_docs.ainvoke(question)
+            return await rag_chain_from_docs.ainvoke(question)
     
     async def extract_questions(self, input_text):
         salt = secrets.token_hex(8)

@@ -52,6 +52,48 @@ def mock_jinja_env():
 class TestSendNotificationEmail:
     """Test cases for send_notification_email async function"""
 
+    def test_send_notification_email_uses_default_template(self, mock_config, mock_jinja_env):
+        """Default notification emails should use the shared TechOps template."""
+        with patch('src.services.email_notification.send_email_security_questionnair') as mock_send:
+            asyncio.run(send_notification_email(123, 'user@verisk.com', 'Test Document'))
+
+        mock_jinja_env.return_value.get_template.assert_called_once_with('email_template.html')
+        mock_send.assert_called_once()
+
+    def test_send_notification_email_uses_custom_template(self, mock_config, mock_jinja_env):
+        """Callers should be able to select a RICO-specific template."""
+        with patch('src.services.email_notification.send_email_security_questionnair') as mock_send:
+            asyncio.run(
+                send_notification_email(
+                    123,
+                    'user@verisk.com',
+                    'RICO Document',
+                    template_name='rico_email_template.html',
+                )
+            )
+
+        mock_jinja_env.return_value.get_template.assert_called_once_with('rico_email_template.html')
+        mock_send.assert_called_once()
+
+
+class TestEmailTemplates:
+    """Tests for static email template variants."""
+
+    def test_rico_template_uses_risk_and_compliance_branding(self):
+        template_path = Path(__file__).resolve().parents[2] / 'templates' / 'rico_email_template.html'
+        template_text = template_path.read_text()
+
+        assert 'Risk and Compliance' in template_text
+        assert 'TechOps Platform' not in template_text
+
+    def test_rico_template_comments_out_review_link(self):
+        template_path = Path(__file__).resolve().parents[2] / 'templates' / 'rico_email_template.html'
+        template_text = template_path.read_text()
+
+        assert '<!--' in template_text
+        assert 'Click <a href="{{ APPROVAL_LINK }}">here</a> to view the questionnaire.' in template_text
+        assert '-->' in template_text
+
 
 class TestSendEmailSecurityQuestionnaire:
     """Test cases for send_email_security_questionnair function"""
