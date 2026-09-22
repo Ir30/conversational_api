@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 async def send_notification_email(submission_id: int,email_id: str,document_name: str = "Document",sender_address: str = from_addr, template_name: str = "email_template.html"):
     try:
-        email_id = 'i1001256@verisk.com'
         to_email = [email_id if "@" in email_id else f"{email_id}@verisk.com"]
         template_dir = Path(__file__).resolve().parent.parent.parent / "templates"
         subject=f"Questionnaire Complete: {document_name}"
