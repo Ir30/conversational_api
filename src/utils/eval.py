@@ -510,24 +510,54 @@ def extract_kb_filenames(retriever_response, max_docs=3):
         logger.error(f"[EVAL] Error extracting KB filenames: {e}", exc_info=True)
         return None
 
-def extract_kb_metadata(retriever_response, max_docs=3):
+def _is_wiki_document(metadata):
     """
-    Extract S3 paths and filenames from retrieved documents.
+    Check if a document is from wiki (Confluence) based on metadata.
+    
+    Uses primary check only: "wiki" in filename (Confluence URL)
+    
+    Example wiki URL: https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/...
+    Non-wiki: Mobile Device Policy.docx, Data Governance Policy.docx
+    
+    Args:
+        metadata: Document metadata dictionary
+        
+    Returns:
+        bool: True if document is from Confluence wiki, False otherwise
+    """
+    if not isinstance(metadata, dict):
+        return False
+    
+    # Primary check: Look for "wiki" in the filename (Confluence URL)
+    # This is the most reliable indicator - actual wiki documents have URLs with "wiki"
+    filename = metadata.get('filename', '')
+    if filename and 'wiki' in str(filename).lower():
+        return True
+    
+    return False
+
+
+def extract_kb_metadata(retriever_response, max_docs=3, wiki_only=False):
+    """
+    Extract S3 paths and filenames from retrieved documents with deduplication.
     
     Args:
         retriever_response: List of LangChain Document objects from retrieval
         max_docs: Maximum number of documents to extract metadata from (default: 3)
+        wiki_only: If True, filter to return only wiki documents; if False, return all docs (default: False)
         
     Returns:
-        list: Up to max_docs metadata dicts with s3_path and filename
+        list: Up to max_docs unique metadata dicts with s3_path and filename
               e.g., [{"s3_path": "path/to/doc.pdf", "filename": "doc.pdf"}]
               Returns None if no documents or no metadata found
+              Duplicates are removed (same s3_path = same document)
     """
     try:
         if not retriever_response:
             return None
         
         metadata_list = []
+        seen_s3_paths = set()  # Track seen paths for deduplication
         
         # Process only the first max_docs documents
         for idx, doc in enumerate(retriever_response[:max_docs]):
@@ -538,10 +568,21 @@ def extract_kb_metadata(retriever_response, max_docs=3):
             if not metadata:
                 continue
             
+            # Filter by wiki_only if requested
+            if wiki_only and not _is_wiki_document(metadata):
+                continue
+            
             # Get the source (full S3 path/key)
             s3_path = metadata.get('source', '')
             
             if s3_path:
+                # Deduplicate: skip if we've already seen this s3_path
+                if s3_path in seen_s3_paths:
+                    logger.debug(f"[EVAL] Skipping duplicate s3_path: {s3_path}")
+                    continue
+                
+                seen_s3_paths.add(s3_path)
+                
                 # For wiki docs, use the 'filename' field which contains the Confluence URL
                 # For other docs, extract filename from S3 path
                 filename = metadata.get('filename')
@@ -555,7 +596,8 @@ def extract_kb_metadata(retriever_response, max_docs=3):
                 })
         
         if metadata_list:
-            logger.info(f"[EVAL] Successfully extracted {len(metadata_list)} KB metadata entries")
+            doc_type = "wiki" if wiki_only else "total"
+            logger.info(f"[EVAL] Successfully extracted {len(metadata_list)} unique {doc_type} KB metadata entries")
             return metadata_list
         return None
         

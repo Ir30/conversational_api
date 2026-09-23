@@ -78,10 +78,10 @@ class QueryEngine():
                 high_faithfulness_docs = filter_by_faithfulness(retriver_response_sorted, min_faithfulness=6) if retriver_response_sorted else []
                 kb_source_docs = high_faithfulness_docs if high_faithfulness_docs else retriver_response_sorted
                 displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
-                kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3) if displayed_kb_docs else None
+                kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3, wiki_only=True) if displayed_kb_docs else None
                 
-                # Apply citations if KB metadata is available
-                if kb_metadata and len(kb_metadata) == len(displayed_kb_docs):
+                # Apply citations if KB metadata is available (inject_citations will check for wiki sources internally)
+                if kb_metadata:
                     try:
                         result_["answer"] = await inject_citations(query, result_["answer"], displayed_kb_docs)
                     except Exception as cite_error:
