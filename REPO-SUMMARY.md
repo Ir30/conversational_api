@@ -23,7 +23,8 @@ chief.technology.officer.assistant.conversational.api/
 │   ├── user.py                      # User/conversation management
 │   ├── extraction.py                # Document question extraction
 │   ├── process_document.py          # Document processing v1
-│   └── process_document_v2.py       # Document processing v2 (S3, citations, eval)
+│   ├── process_document_v2.py       # Document processing v2 (S3, citations, eval)
+│   └── rico_process_document.py     # RICO questionnaire processing (OAuth, RICO schema)
 ├── src/                             # Core application logic
 │   ├── __init__.py
 │   ├── auth/                        # Authentication and security
@@ -44,7 +45,8 @@ chief.technology.officer.assistant.conversational.api/
 │   │   ├── __init__.py
 │   │   ├── osHelper.py              # OpenSearch client and retrievers
 │   │   ├── redisHelper.py           # Redis conversation management
-│   │   └── sfHelper.py              # Snowflake status tracking
+│   │   ├── sfHelper.py              # Snowflake status tracking (process_document_v2)
+│   │   └── rico_sf_helper.py        # RICO Snowflake with OAuth and RICO schema
 │   ├── services/                    # Business logic services
 │   │   ├── chains.py                # LangChain LLM chains (Q&A, extraction)
 │   │   ├── email_notification.py    # Email notification service
@@ -64,7 +66,8 @@ chief.technology.officer.assistant.conversational.api/
 │       ├── response_handler.py      # HTTP response formatting
 │       └── short_ext_prompt.py      # Short extraction prompt (for Excel sheets)
 ├── templates/                       # Email templates
-│   └── email_template.html          # Notification email template
+│   ├── email_template.html          # Notification email template (process_document_v2)
+│   └── rico_email_template.html     # RICO questionnaire notification template
 └── tests/                           # Test suite
     ├── conftest.py                  # Pytest fixtures
     ├── helpers.py                   # Test helper functions
@@ -96,6 +99,7 @@ chief.technology.officer.assistant.conversational.api/
     │   ├── test_extraction_prompt.py
     │   ├── test_process_document_route.py
     │   ├── test_process_document_v2.py
+    │   ├── test_rico_process_document.py
     │   └── test_user.py
     ├── services/                    # Service tests
     │   ├── conftest.py
@@ -142,7 +146,8 @@ chief.technology.officer.assistant.conversational.api/
 | `user.py` | Conversation management API with four endpoints for retrieving conversations, naming conversations, rating messages with feedback, and deleting conversations (single or all). All operations interact with Redis storage and include comprehensive error handling. |
 | `extraction.py` | POST /extraction endpoint for intelligent question extraction from documents. Accepts multipart file upload (PDF, DOCX, XLSX, XLS, TXT), validates and parses content using appropriate loaders, invokes LangChain extraction chain with AWS Bedrock to identify questions with grouping and type detection, and returns structured JSON. |
 | `process_document.py` | POST /process_document v1 endpoint for batch question answering against knowledge base. Accepts list of questions, processes them in parallel using asyncio, retrieves answers via RAG pipeline, and returns consolidated results with individual status codes. Legacy endpoint replaced by v2. |
-| `process_document_v2.py` | POST /rico_process_document v2 endpoint with enterprise features for automated questionnaire processing. Accepts s3_path and submission_id, downloads file from S3, launches background processing pipeline (extraction → generation → evaluation → citation injection → S3 upload → email notification), updates Snowflake status at each phase, and implements retry logic for failures. Returns immediately with output_s3_path for async processing. |
+| `process_document_v2.py` | POST /process_document_v2 endpoint with enterprise features for automated questionnaire processing. Accepts s3_path and submission_id, downloads file from S3, launches background processing pipeline (extraction → generation → evaluation → citation injection → S3 upload → email notification), updates Snowflake status via sfHelper at each phase, and implements retry logic for failures. Returns immediately with output_s3_path for async processing. Uses standard Snowflake schema and basic Vault authentication. |
+| `rico_process_document.py` | POST /rico_process_document endpoint for RICO questionnaire processing with OAuth authentication. Similar to process_document_v2 but uses RICO-specific infrastructure: rico_sf_helper with OAuth2/JWT authentication, RICO schema tables (RICO_QUESTIONNAIRE_SUBMISSIONS, RICO_SUBMISSION_STATUS_HISTORY, RICO_SUBMISSION_ARTIFACT), rico_email_template.html for notifications, and RICO-specific Snowflake warehouse/role. Implements same pipeline (extraction → generation → evaluation → S3 upload → email) with retry logic and Redis memory per entity. |
 
 ### Authentication (`src/auth/`)
 
@@ -178,6 +183,7 @@ chief.technology.officer.assistant.conversational.api/
 | `osHelper.py` | OpenSearch integration providing OpenSearchHelper class for vector database operations and custom OSRetriver for LangChain compatibility. Creates authenticated OpenSearch client, manages vector embeddings, supports index management, builds BM25 keyword and vector similarity queries, and exposes LangChain-compatible retrievers for RAG pipeline. Central to hybrid retrieval strategy combining semantic and keyword search. |
 | `redisHelper.py` | Redis conversation and memory management via RedisHelper class. Stores conversation history as sorted sets with timestamp-based scoring, provides CRUD operations for conversations (add, get, delete, rate, name), handles soft deletion with recovery support, implements entity-based memory for document-specific Q&A context storage, and maintains separate namespaces for active/deleted/disabled conversations. Critical for stateful conversation management and context persistence. |
 | `sfHelper.py` | Snowflake status tracking integration with Snowflake class managing database connection and status updates. Authenticates using Vault credentials, provides phase-specific status functions for extraction and generation (start, complete, failed), implements audit trail with sf_update_history, and fetches metadata for email notifications. Used in process_document_v2 pipeline for questionnaire processing observability. |
+| `rico_sf_helper.py` | RICO-specific Snowflake integration with RicoSnowflake class providing OAuth2 authentication and RICO schema access. Supports dual authentication modes: OAuth2 with JWT verification (Okta token exchange, PyJWKClient signature validation) for production and direct credentials for local development. Connects to RICO schema with dedicated warehouse/role. Provides RICO-specific status tracking functions (rico_sf_ext_start, rico_sf_gen_start, rico_sf_ext_complete, rico_sf_gen_complete, rico_sf_ext_failed, rico_sf_gen_failed) targeting RICO_QUESTIONNAIRE_SUBMISSIONS table. Implements rico_sf_get_status_ids for status transitions, rico_sf_update_history for audit trail in RICO_SUBMISSION_STATUS_HISTORY, rico_sf_fetch_email for submitter notification, and rico_sf_insert_output_artifact for tracking completed outputs in RICO_SUBMISSION_ARTIFACT. Used exclusively by rico_process_document endpoint. |
 
 ### Services (`src/services/`)
 
@@ -185,16 +191,16 @@ chief.technology.officer.assistant.conversational.api/
 |------|-------------|
 | `chains.py` | LangChain orchestration with Chains class providing LLM interaction patterns. Initializes AWS Bedrock ChatBedrock instances, implements question_answer method with custom prompt templates including conversation history and security instructions, provides document formatting helpers, and implements question extraction from uploaded files with specialized Excel handling. Core orchestration layer bridging LangChain abstractions and AWS Bedrock runtime. |
 | `email_notification.py` | SMTP email notification service with HTML templating. Implements send_notification_email async function that fetches metadata from Snowflake, renders Jinja2 HTML template with context variables, and sends email via SMTP with TLS encryption and proper MIME headers. Used in process_document_v2 to notify users when questionnaire processing completes. |
-| `model.py` | RAG orchestration with three core classes: QueryEngine (retrieval and query execution), RetrievalAugmentedRunner (stateless RAG wrapper), and Chat (stateful conversation manager). QueryEngine constructs EnsembleRetriever combining BM25 and vector retrievers, executes full RAG pipeline with conversation history support. Chat class manages conversation lifecycle, loads/saves conversation history from Redis, handles text and multiple_choice questions with specialized prompts, processes questions in parallel, and integrates with evaluation system. Central orchestration layer coordinating retrieval, LLM inference, memory, and conversation state. |
+| `model.py` | RAG orchestration with three core classes: QueryEngine (retrieval and query execution with wiki-only citation support), RetrievalAugmentedRunner (stateless RAG wrapper), and Chat (stateful conversation manager). QueryEngine constructs EnsembleRetriever combining BM25 and vector retrievers, executes full RAG pipeline with conversation history support, sorts and filters documents by relevance and faithfulness scores, extracts wiki-only KB metadata for source attribution, and applies citations selectively to wiki documents only. Chat class manages conversation lifecycle, loads/saves conversation history from Redis, handles text and multiple_choice questions with specialized prompts, processes questions in parallel, and integrates with evaluation system. Central orchestration layer coordinating retrieval, LLM inference, memory, citation injection, and conversation state. |
 
 ### Utilities (`src/utils/`)
 
 | File | Description |
 |------|-------------|
 | `__init__.py` | Python package initializer |
-| `citations.py` | Intelligent citation injection using LLM to determine source attribution. Implements inject_citations async function that formats top 3 sources with numbered markers, prompts Claude to analyze which answer lines are supported by which sources, parses LLM response, and applies citation markers inline using superscript notation. Used in process_document_v2 for text answers to improve trustworthiness. |
+| `citations.py` | Intelligent citation injection using LLM to determine source attribution for wiki documents only. Implements inject_citations async function that checks for wiki sources using filename metadata detection, formats top 3 sources with numbered markers, prompts Claude to analyze which answer lines are supported by which sources with maximum 2 citations per line, parses LLM response, and applies citation markers inline using bracket notation. Skips citation injection entirely if no wiki documents are present in sources. Used in process_document_v2 and chat endpoint for text answers to improve trustworthiness while maintaining focused citations from Confluence wiki knowledge base. |
 | `ensemble_retriever.py` | Custom EnsembleRetriever class extending LangChain BaseRetriever for hybrid search. Combines multiple retriever instances (BM25 and vector) running searches in parallel, merges results preserving relevance scores, provides sync and async retrieval methods, and enables sophisticated retrieval strategies. Critical component providing best-of-both-worlds retrieval combining keyword precision with semantic understanding. |
-| `eval.py` | Comprehensive answer quality evaluation system with confidence scoring and faithfulness analysis. Implements eval_reason as primary entry point returning confidence_score (0-100), reason_code, user_message, and faithfulness_scores. Calculates confidence using answer_relevancy and faithfulness boost, provides filtering and sorting utilities, extracts knowledge base metadata for source attribution. Central to answer quality assurance and user trust building. |
+| `eval.py` | Comprehensive answer quality evaluation system with confidence scoring, faithfulness analysis, and wiki-filtered KB metadata extraction. Implements eval_reason as primary entry point returning confidence_score (0-100), reason_code, user_message, and faithfulness_scores. Calculates confidence using answer_relevancy and faithfulness boost, provides filtering and sorting utilities for retrieved documents by relevance and faithfulness scores, extracts knowledge base metadata with S3 path deduplication and optional wiki-only filtering to support selective citation of Confluence wiki sources. Includes _is_wiki_document helper that detects wiki documents by checking for "wiki" in filename metadata. Central to answer quality assurance, user trust building, and intelligent source attribution for citation system. |
 | `Ext_prompt2.py` | Full document extraction prompt template for comprehensive question identification from lengthy documents. Provides detailed instructions to identify all questions, group related questions, classify question types, extract choice options, and return structured JSON format. Used for standard document processing. |
 | `extraction_prompt.py` | Advanced question extraction prompt with grouping, type detection, and few-shot examples. Instructs LLM to analyze document structure, identify question groups, detect question types automatically, extract choices with labels, handle nested sub-questions, and includes examples demonstrating expected output. Used as primary extraction prompt for complex questionnaires. |
 | `format_response.py` | Response formatting utilities for standardized API output. Provides functions to format different question types with consistent structure, adds metadata fields, normalizes error responses, handles encoding, and ensures JSON serialization compatibility. |
@@ -209,7 +215,8 @@ chief.technology.officer.assistant.conversational.api/
 
 | File | Description |
 |------|-------------|
-| `email_template.html` | Jinja2 HTML email template for questionnaire completion notifications. Styled responsive design displays submission_id, document_name, and timestamp with call-to-action link. Renders correctly across email clients with mobile viewport support. Template variables: {{submission_id}}, {{document_name}}, {{timestamp}}. Rendered by email_notification.py. |
+| `email_template.html` | Jinja2 HTML email template for questionnaire completion notifications used by process_document_v2 endpoint. Styled responsive design displays submission_id, document_name, and timestamp with call-to-action link. Renders correctly across email clients with mobile viewport support. Template variables: {{submission_id}}, {{document_name}}, {{timestamp}}. Rendered by email_notification.py. |
+| `rico_email_template.html` | Jinja2 HTML email template for RICO questionnaire notifications used by rico_process_document endpoint. Features dark navbar with "Risk and Compliance" branding, displays document_name in notification body. Template variable: {{document_name}}. Simpler design than standard template, focused on RICO-specific branding. Rendered by email_notification.py with template_name parameter. |
 
 ### Tests (`tests/`)
 
@@ -222,7 +229,7 @@ Comprehensive test suite with 100+ test files providing unit tests, integration 
 | **Database Helper Tests** (`tests/db/`) | Tests for OpenSearch client creation, index management, vector/BM25 retrievers, Redis conversation CRUD operations, memory management, Snowflake status updates, and connection handling. Uses extensive mocking to avoid external dependencies. |
 | **Mock Objects** (`tests/mocks/`) | Reusable mock implementations for AWS services (aws_mock.py), Redis operations (redis_mock.py), Snowflake queries (snowflake_mock.py), and Vault API (vault_mock.py). Enables isolated unit testing without external service dependencies. |
 | **Model Tests** (`tests/models/`) | Pydantic validation tests for request/response models ensuring type safety, required field enforcement, default value behavior, and serialization correctness. |
-| **Route Tests** (`tests/routes/`) | End-to-end API endpoint tests using FastAPI TestClient. Validates request validation, response format, status codes, error handling, CORS headers, and business logic for all routes (chat, user, extraction, process_document, process_document_v2). Includes integration with mocked services. |
+| **Route Tests** (`tests/routes/`) | End-to-end API endpoint tests using FastAPI TestClient. Validates request validation, response format, status codes, error handling, CORS headers, and business logic for all routes (chat, user, extraction, process_document, process_document_v2, rico_process_document). Includes integration with mocked services and RICO-specific OAuth/Snowflake connection testing. |
 | **Service Tests** (`tests/services/`) | Tests for LangChain chains (Q&A and extraction), email notification delivery, query engine retrieval, RAG runner execution, and Chat class conversation management. Validates async behavior, error handling, and integration patterns. |
 | **Utility Tests** (`tests/utils/`) | Tests for citation injection, ensemble retriever merging, evaluation scoring (confidence, faithfulness, relevancy), response formatting, input sanitization, document loading, logging configuration, and prompt rendering. Ensures utility functions handle edge cases correctly. |
 | **Test Infrastructure** | conftest.py files provide pytest fixtures for common test dependencies (clients, mocks, sample data). helpers.py contains shared test utilities. Test execution via pytest with coverage reporting, parametrized tests for multiple scenarios, async test support with pytest-asyncio, and CI/CD integration. |
@@ -444,6 +451,59 @@ Test suite ensures code correctness, prevents regressions, validates security co
   - `text: str` - Text to sanitize
 - Returns: Cleaned text string
 - Description: Removes XML tags and normalizes whitespace
+
+---
+
+### `routes/rico_process_document.py`
+
+#### Functions
+
+**`rico_process_document(request: ProcessDocumentRequest, background_tasks: BackgroundTasks)`** (async)
+- Arguments:
+  - `request: ProcessDocumentRequest` - Request with s3_path and submission_id
+  - `background_tasks: BackgroundTasks` - FastAPI background tasks
+- Returns: JSON response with output_s3_path
+- Description: RICO questionnaire processing endpoint with OAuth authentication and RICO schema
+- Features:
+  - Downloads file from S3
+  - Creates placeholder output in /output/ path
+  - Starts background processing with RICO connection
+  - Returns immediately with output path
+
+**`process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, submission_id, retry_from_generation=False, extracted_questions=None)`**
+- Arguments:
+  - `temp_file_path: str` - Path to temporary file
+  - `bucket: str` - S3 bucket name
+  - `output_s3_path: str` - S3 output path
+  - `entity_key: str` - Entity identifier for Redis memory
+  - `submission_id: int` - RICO submission ID
+  - `retry_from_generation: bool` - Whether to retry from generation phase (default: False)
+  - `extracted_questions: dict` - Pre-extracted questions for retry (default: None)
+- Returns: None (uploads to S3 and updates RICO tables)
+- Description: Background RICO processing task with retry logic and OAuth connection
+- Features:
+  - Creates RicoSnowflake connection with OAuth2/JWT
+  - Extracts questions and saves backup for retry
+  - Updates RICO_QUESTIONNAIRE_SUBMISSIONS status via rico_sf_helper functions
+  - Tracks status transitions in RICO_SUBMISSION_STATUS_HISTORY
+  - Processes questions with retrieval, evaluation, and confidence scoring
+  - Filters documents by faithfulness (min=6)
+  - Uses Redis entity memory (last 3 Q&A pairs per document)
+  - Uploads results to S3
+  - Inserts artifact record in RICO_SUBMISSION_ARTIFACT
+  - Sends email via rico_email_template.html
+  - Implements retry from generation phase on failure
+
+**`_process_llm_and_upload(..., rico_sf_connection=None)`**
+- Arguments: Same as process_llm_and_upload plus rico_sf_connection
+- Returns: None
+- Description: Internal implementation with explicit connection management for retry logic
+
+**`sanitize(text: str)`**
+- Arguments:
+  - `text: str` - Text to sanitize
+- Returns: Cleaned text string
+- Description: Removes XML/followup tags and normalizes whitespace
 
 ---
 
@@ -965,6 +1025,112 @@ Snowflake connection manager with Vault credential support.
 
 ---
 
+### `src/db/rico_sf_helper.py`
+
+#### Classes
+
+**`RicoSnowflake`**
+
+RICO-specific Snowflake connection manager with OAuth2 authentication and RICO schema access.
+
+##### Methods
+
+**`__init__(aws_class=None)`**
+- Arguments:
+  - `aws_class: AWSClass` - AWS helper instance (default: None)
+- Description: Initializes RICO Snowflake connection with dual authentication modes
+- Features:
+  - Local mode: Uses SF_USER and SF_PASSWORD from dev.env when ENVIRONMENT=local
+  - Production mode: OAuth2 flow with Okta token exchange and JWT verification
+  - OAuth process: Fetches client credentials from Vault → requests Okta token → verifies JWT signature with PyJWKClient → connects with oauth authenticator
+  - Connects to RICO schema with dedicated warehouse and role
+  - Validates JWT claims (audience, issuer, signature) before connection
+
+#### Functions
+
+**`_resolve_connection(connection)`**
+- Arguments:
+  - `connection` - Existing connection or None
+- Returns: Tuple of (connection, owns_connection: bool)
+- Description: Helper to create new connection if None, or reuse existing
+
+**`rico_sf_get_status_ids(submission_id, status_code, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `status_code: str` - Target status code (e.g., "AI_EXT_START")
+  - `connection` - Optional existing connection
+- Returns: Tuple of (current_status_id, target_status_id)
+- Description: Fetches current and target status IDs from RICO tables for status transitions
+
+**`rico_sf_ext_start(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_EXT_START"
+
+**`rico_sf_gen_start(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_GEN_START"
+
+**`rico_sf_ext_complete(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_EXT_COMPLETE"
+
+**`rico_sf_gen_complete(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_GEN_COMPLETE"
+
+**`rico_sf_ext_failed(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_EXT_FAILED"
+
+**`rico_sf_gen_failed(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Updates RICO submission status to "AI_GEN_FAILED"
+
+**`rico_sf_update_history(submission_id, from_status_id, to_status_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `from_status_id: int` - Previous status ID
+  - `to_status_id: int` - New status ID
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Inserts status transition record into RICO_SUBMISSION_STATUS_HISTORY with timestamp and submitter
+
+**`rico_sf_fetch_email(submission_id, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `connection` - Optional existing connection
+- Returns: Email string with @verisk.com domain or None
+- Description: Fetches SUBMITTED_BY from RICO_QUESTIONNAIRE_SUBMISSIONS and ensures @verisk.com domain
+
+**`rico_sf_insert_output_artifact(submission_id, file_name, s3_file_path, connection=None)`**
+- Arguments:
+  - `submission_id: int` - RICO submission ID
+  - `file_name: str` - Output file name
+  - `s3_file_path: str` - Full S3 path to output artifact
+  - `connection` - Optional existing connection
+- Returns: Row count or None on error
+- Description: Inserts completed output artifact record into RICO_SUBMISSION_ARTIFACT with type='OUTPUT' and status='ACTIVE'
+
+---
+
 ### `src/services/chains.py`
 
 #### Classes
@@ -1079,8 +1245,16 @@ Query engine with retrieval and RAG.
   - `query: str` - User question
   - `memory: str` - Chat history
   - `verbose: bool` - Include followup
-- Returns: Dictionary with context, question, answer, status_code
-- Description: Executes full RAG query
+- Returns: Dictionary with context, question, answer, knowledge_base, status_code
+- Description: Executes full RAG query with wiki-only citation support
+- Features:
+  - Retrieves documents using ensemble retriever
+  - Generates answer using LangChain
+  - Sorts retrieved documents by relevance score
+  - Filters documents by faithfulness (min_faithfulness=6)
+  - Extracts KB metadata with wiki_only=True flag
+  - Applies citations only if wiki sources are present
+  - Always includes knowledge_base field (either with metadata or None)
 
 **`RetrievalAugmentedRunner`**
 
@@ -1157,6 +1331,18 @@ Chat manager with memory.
 
 #### Functions
 
+**`_is_wiki_document(document)`**
+- Arguments:
+  - `document` - LangChain Document object
+- Returns: Boolean
+- Description: Checks if document is from Confluence wiki by looking for "wiki" in filename metadata
+
+**`_has_wiki_sources(source_docs)`**
+- Arguments:
+  - `source_docs: list` - List of source documents
+- Returns: Boolean
+- Description: Checks if any source documents are from wiki
+
 **`_document_name(document)`**
 - Arguments:
   - `document` - Document object
@@ -1174,8 +1360,8 @@ Chat manager with memory.
   - `citation_response: str` - LLM citation response
   - `line_count: int` - Number of answer lines
   - `source_count: int` - Number of sources
-- Returns: Dictionary mapping line numbers to source lists
-- Description: Parses citation decisions from LLM
+- Returns: Dictionary mapping line numbers to source lists (max 2 sources per line)
+- Description: Parses citation decisions from LLM and limits to maximum 2 sources per line
 
 **`_apply_citation_decisions(answer, decisions)`**
 - Arguments:
@@ -1189,8 +1375,8 @@ Chat manager with memory.
   - `query: str` - Original question
   - `answer: str` - Generated answer
   - `source_docs: list` - Source documents
-- Returns: Answer with injected citations
-- Description: Uses LLM to determine and inject citations
+- Returns: Answer with injected citations (wiki docs only) or original answer if no wiki sources
+- Description: Uses LLM to determine and inject citations for wiki documents only. Checks for wiki sources first using _has_wiki_sources, skips citation injection entirely if no wiki documents present, limits citations to maximum 2 sources per line, and logs citation application results.
 
 ---
 
@@ -1294,12 +1480,19 @@ Ensemble retriever combining multiple retrievers.
 - Returns: List of filenames or None
 - Description: Extracts filenames (deprecated)
 
-**`extract_kb_metadata(retriever_response, max_docs=3)`**
+**`_is_wiki_document(metadata)`**
+- Arguments:
+  - `metadata: dict` - Document metadata dictionary
+- Returns: Boolean
+- Description: Checks if document is from Confluence wiki by looking for "wiki" in filename field. Primary indicator for wiki documents which have URLs containing "wiki" (e.g., https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/...)
+
+**`extract_kb_metadata(retriever_response, max_docs=3, wiki_only=False)`**
 - Arguments:
   - `retriever_response: list` - Retrieved documents
-  - `max_docs: int` - Max documents
-- Returns: List of metadata dicts or None
-- Description: Extracts S3 paths and filenames
+  - `max_docs: int` - Max documents (default: 3)
+  - `wiki_only: bool` - If True, filter to return only wiki documents; if False, return all docs (default: False)
+- Returns: List of unique metadata dicts with s3_path and filename, or None if no documents found
+- Description: Extracts S3 paths and filenames from retrieved documents with deduplication by s3_path. When wiki_only=True, filters documents using _is_wiki_document helper to return only Confluence wiki sources. Prevents duplicate entries from same S3 document. Logs extraction results showing number of unique wiki or total KB metadata entries.
 
 ---
 
@@ -1413,8 +1606,9 @@ Static response helper class.
 - Faithfulness evaluation (context support)
 - Answer relevancy scoring
 - Intelligent reason determination
-- Automatic citation injection with source markers
-- Filtered knowledge base metadata
+- Automatic citation injection with source markers (wiki documents only)
+- Filtered knowledge base metadata with wiki-only option
+- Document deduplication by S3 path
 
 ### Security & Observability
 - Security headers middleware
@@ -1460,4 +1654,4 @@ Deployed to AWS EKS with environment-based configuration, LoadBalancer for exter
 
 ---
 
-Generated on 2026-09-11
+Generated on 2026-09-23

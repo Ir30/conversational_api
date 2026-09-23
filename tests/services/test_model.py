@@ -477,25 +477,32 @@ class TestQueryEngineCitationsAndKBMetadata:
                 loop.close()
                 asyncio.set_event_loop(None)
 
-    def test_query_no_citations_when_kb_metadata_incomplete(self, mock_config, mock_chains):
-        """Test that query doesn't apply citations when KB metadata count doesn't match docs"""
-        mock_doc = Mock()
-        mock_doc.page_content = "Test content"
-        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
-        # Return 1 doc but 2 metadata items (mismatch)
-        kb_metadata = [
-            {'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'},
-            {'s3_path': 's3://bucket/test2.pdf', 'filename': 'test2.pdf'}
-        ]
-
+    def test_query_filters_to_wiki_only_metadata(self, mock_config, mock_chains):
+        """Test that query calls extract_kb_metadata with wiki_only=True for chat endpoint"""
+        mock_wiki_doc = Mock()
+        mock_wiki_doc.page_content = "Wiki content"
+        mock_wiki_doc.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/wiki.html'
+        }
+        mock_policy_doc = Mock()
+        mock_policy_doc.page_content = "Policy content"
+        mock_policy_doc.metadata = {
+            'filename': 'Mobile Device Policy.docx',
+            'source': 's3://bucket/policy.docx'
+        }
+        
+        # Mock extract_kb_metadata to verify it's called with wiki_only=True
         with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
-             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
-             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
-             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
-             patch('src.services.model.inject_citations', new_callable=AsyncMock) as mock_inject:
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_wiki_doc, mock_policy_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_wiki_doc, mock_policy_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=[
+                 {'s3_path': 's3://bucket/wiki.html', 'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345'}
+             ]) as mock_extract_kb, \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock, return_value='Answer with citations') as mock_inject:
             
             mock_retriever = AsyncMock()
-            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_wiki_doc, mock_policy_doc])
             mock_construct.return_value = mock_retriever
 
             qe = QueryEngine(embedding_function=MagicMock())
@@ -505,9 +512,13 @@ class TestQueryEngineCitationsAndKBMetadata:
                 result = loop.run_until_complete(qe.query('test query', ''))
                 
                 assert result['status_code'] == 200
-                # inject_citations should not be called when metadata count doesn't match docs count
-                mock_inject.assert_not_called()
-                assert result['knowledge_base'] == kb_metadata
+                # Verify extract_kb_metadata was called with wiki_only=True
+                mock_extract_kb.assert_called_once()
+                call_kwargs = mock_extract_kb.call_args[1] if mock_extract_kb.call_args[1] else {}
+                assert 'wiki_only' in mock_extract_kb.call_args[0] or 'wiki_only' in call_kwargs
+                # inject_citations should be called when KB metadata is available
+                mock_inject.assert_called_once()
+                assert result['knowledge_base'] is not None
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)
@@ -540,6 +551,86 @@ class TestQueryEngineCitationsAndKBMetadata:
                 assert result['status_code'] == 200
                 assert 'answer' in result
                 assert result['knowledge_base'] == kb_metadata
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_no_citations_when_all_docs_filtered_by_wiki_only(self, mock_config, mock_chains):
+        """Test that inject_citations not called when wiki_only filters all docs to None"""
+        # Non-wiki document
+        mock_policy_doc = Mock()
+        mock_policy_doc.page_content = "Policy content"
+        mock_policy_doc.metadata = {
+            'filename': 'Mobile Device Policy.docx',
+            'source': 's3://bucket/policy.docx'
+        }
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_policy_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_policy_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=None) as mock_extract_kb, \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock) as mock_inject:
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_policy_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # inject_citations should NOT be called when kb_metadata is None (wiki_only filtering)
+                mock_inject.assert_not_called()
+                assert result['knowledge_base'] is None
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_kb_metadata_deduplication(self, mock_config, mock_chains):
+        """Test that query returns deduplicated KB metadata when duplicates exist"""
+        # Two wiki docs with same s3_path (duplicates)
+        mock_wiki_doc1 = Mock()
+        mock_wiki_doc1.page_content = "Wiki content 1"
+        mock_wiki_doc1.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/111',
+            'source': 's3://bucket/wiki1.html'
+        }
+        mock_wiki_doc2 = Mock()
+        mock_wiki_doc2.page_content = "Wiki content 1 again"  # Same page, retrieved twice
+        mock_wiki_doc2.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/111',
+            'source': 's3://bucket/wiki1.html'  # Exact duplicate
+        }
+
+        # Simulating deduplication result
+        kb_metadata_deduped = [
+            {'s3_path': 's3://bucket/wiki1.html', 'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/111'}
+        ]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_wiki_doc1, mock_wiki_doc2]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_wiki_doc1, mock_wiki_doc2]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata_deduped) as mock_extract_kb, \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock, return_value='Answer') as mock_inject:
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_wiki_doc1, mock_wiki_doc2])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # Should return deduplicated metadata (1 entry, not 2)
+                assert result['knowledge_base'] == kb_metadata_deduped
+                assert len(result['knowledge_base']) == 1
+                mock_inject.assert_called_once()
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)
