@@ -1,6 +1,8 @@
 import sys
 import types
-from unittest.mock import Mock
+from unittest.mock import Mock, patch, MagicMock, AsyncMock
+import asyncio
+import pytest
 
 
 langchain_aws_mod = types.ModuleType("langchain_aws")
@@ -21,7 +23,15 @@ sys.modules.setdefault("langchain_core.output_parsers", langchain_core_output_pa
 sys.modules.setdefault("langchain_core.prompts", langchain_core_prompts_mod)
 sys.modules.setdefault("langchain_core.prompts.chat", langchain_core_prompts_chat_mod)
 
-from src.utils.citations import _apply_citation_decisions, _parse_citation_decisions
+from src.utils.citations import _apply_citation_decisions, _parse_citation_decisions, _is_wiki_document, _has_wiki_sources
+
+
+# Simple Document class for testing
+class MockDocument:
+    """Mock LangChain Document for testing."""
+    def __init__(self, page_content="", metadata=None):
+        self.page_content = page_content
+        self.metadata = metadata if metadata is not None else {}
 
 
 def test_parses_citation_decisions_inside_json_fence():
@@ -48,3 +58,120 @@ def test_appends_citation_markers_without_changing_answer_text():
     result = _apply_citation_decisions(answer, {2: [1, 3]})
 
     assert result == "Heading\nA supported claim.[1][3]\nAn uncited claim."
+
+
+class TestParseDecisionsMaxTwoCitations:
+    """Test that citation parsing limits to max 2 citations per line."""
+    
+    def test_limits_to_max_two_citations_per_line(self):
+        """Test that more than 2 citations per line are truncated to 2."""
+        response = """```json
+        {
+            "citations": [
+                {"line": 1, "sources": [1, 2, 3, 4, 5]}
+            ]
+        }
+        ```"""
+        
+        result = _parse_citation_decisions(response, line_count=3, source_count=5)
+        
+        # Should only keep first 2 sources
+        assert result == {1: [1, 2]}
+    
+    def test_respects_max_two_for_multiple_lines(self):
+        """Test that max 2 limit applies to all lines."""
+        response = """```json
+        {
+            "citations": [
+                {"line": 1, "sources": [1, 2, 3]},
+                {"line": 2, "sources": [4, 5, 6]}
+            ]
+        }
+        ```"""
+        
+        result = _parse_citation_decisions(response, line_count=3, source_count=6)
+        
+        assert result == {1: [1, 2], 2: [4, 5]}
+
+
+class TestIsWikiDocument:
+    """Test wiki document detection in citations module."""
+    
+    def test_detects_wiki_by_confluence_url_in_filename(self):
+        """Test that Confluence URL in filename identifies wiki document."""
+        doc = MockDocument(metadata={
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345'
+        })
+        
+        assert _is_wiki_document(doc) is True
+    
+    def test_rejects_sharepoint_policy_document(self):
+        """Test that SharePoint policy documents are not identified as wiki."""
+        doc = MockDocument(metadata={
+            'filename': 'Mobile Device Policy.docx',
+            'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/file.docx'
+        })
+        
+        assert _is_wiki_document(doc) is False
+    
+    def test_rejects_non_wiki_document_with_no_metadata(self):
+        """Test that document without metadata is not wiki."""
+        doc = MockDocument()
+        doc.metadata = {}
+        
+        assert _is_wiki_document(doc) is False
+    
+    def test_handles_malformed_document(self):
+        """Test that malformed document without metadata attribute returns False."""
+        class BadDoc:
+            pass
+        
+        doc = BadDoc()
+        assert _is_wiki_document(doc) is False
+    
+    def test_case_insensitive_wiki_detection(self):
+        """Test that wiki detection is case-insensitive."""
+        doc = MockDocument(metadata={
+            'filename': 'https://iso-us-verisk.atlassian.net/WIKI/spaces/ISOUTECH/pages/12345'
+        })
+        
+        assert _is_wiki_document(doc) is True
+
+
+class TestHasWikiSources:
+    """Test wiki source detection in document lists."""
+    
+    def test_returns_true_when_any_doc_is_wiki(self):
+        """Test that function returns True if at least one doc is wiki."""
+        docs = [
+            MockDocument(metadata={'filename': 'policy.docx', 'source': 's3://bucket/file1.docx'}),
+            MockDocument(metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345', 'source': 's3://bucket/wiki1.html'}),
+        ]
+        
+        assert _has_wiki_sources(docs) is True
+    
+    def test_returns_false_when_no_wiki_docs(self):
+        """Test that function returns False if no wiki documents present."""
+        docs = [
+            MockDocument(metadata={'filename': 'policy1.docx', 'source': 's3://bucket/file1.docx'}),
+            MockDocument(metadata={'filename': 'policy2.docx', 'source': 's3://bucket/file2.docx'}),
+        ]
+        
+        assert _has_wiki_sources(docs) is False
+    
+    def test_returns_false_for_empty_list(self):
+        """Test that empty document list returns False."""
+        assert _has_wiki_sources([]) is False
+    
+    def test_returns_false_for_none_input(self):
+        """Test that None input returns False."""
+        assert _has_wiki_sources(None) is False
+    
+    def test_returns_true_for_all_wiki_docs(self):
+        """Test that all wiki documents returns True."""
+        docs = [
+            MockDocument(metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111'}),
+            MockDocument(metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/B/pages/222'}),
+        ]
+        
+        assert _has_wiki_sources(docs) is True
