@@ -1176,6 +1176,259 @@ class TestExtractKBMetadata:
         assert mock_logger.error.called
 
 
+class TestIsWikiDocument:
+    """Test wiki document detection based on metadata."""
+    
+    def test_wiki_document_detected_by_confluence_url_in_filename(self):
+        """Test that document with Confluence URL in filename is identified as wiki."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/wiki_docs/final_docs_wiki/confluence/page.html'
+        }
+        
+        assert _is_wiki_document(metadata) is True
+    
+    def test_non_wiki_sharepoint_policy_not_detected_as_wiki(self):
+        """Test that SharePoint policy documents are NOT identified as wiki even with wiki_docs in path."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'filename': 'Mobile Device Policy.docx',
+            'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/Mobile Device Policy.docx'
+        }
+        
+        # Should NOT be wiki - only Confluence URL in filename makes it wiki
+        assert _is_wiki_document(metadata) is False
+    
+    def test_non_wiki_contingent_worker_policy_not_detected_as_wiki(self):
+        """Test that another SharePoint policy is NOT identified as wiki."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'filename': 'Contingent Worker Policy_enEN.docx',
+            'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/Contingent Worker Policy_enEN.docx'
+        }
+        
+        # Should NOT be wiki - plain filename means non-wiki
+        assert _is_wiki_document(metadata) is False
+    
+    def test_wiki_document_case_insensitive_check(self):
+        """Test that wiki detection is case-insensitive."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/WIKI/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/docs/file.pdf'
+        }
+        
+        assert _is_wiki_document(metadata) is True
+    
+    def test_empty_metadata_returns_false(self):
+        """Test that empty metadata dict returns False."""
+        from src.utils.eval import _is_wiki_document
+        
+        assert _is_wiki_document({}) is False
+    
+    def test_none_metadata_returns_false(self):
+        """Test that None metadata returns False."""
+        from src.utils.eval import _is_wiki_document
+        
+        assert _is_wiki_document(None) is False
+    
+    def test_metadata_without_filename_returns_false(self):
+        """Test that metadata without filename field returns False."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/file.docx'
+        }
+        
+        assert _is_wiki_document(metadata) is False
+    
+    def test_metadata_with_empty_filename_returns_false(self):
+        """Test that metadata with empty filename returns False."""
+        from src.utils.eval import _is_wiki_document
+        
+        metadata = {
+            'filename': '',
+            'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/file.docx'
+        }
+        
+        assert _is_wiki_document(metadata) is False
+
+
+class TestExtractKBMetadataWikiOnly:
+    """Test wiki_only parameter in extract_kb_metadata function."""
+    
+    def test_wiki_only_filters_non_wiki_documents(self):
+        """Test that wiki_only=True filters out non-wiki documents."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="wiki content", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+                'source': 's3://bucket/wiki_docs/confluence/page.html'
+            }),
+            Document(page_content="policy content", metadata={
+                'filename': 'Mobile Device Policy.docx',
+                'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/file.docx'
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=5, wiki_only=True)
+        
+        # Should only include the wiki document
+        assert result is not None
+        assert len(result) == 1
+        assert 'https://iso-us-verisk.atlassian.net/wiki' in result[0]['filename']
+    
+    def test_wiki_only_false_includes_all_documents(self):
+        """Test that wiki_only=False includes all documents regardless of type."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="wiki content", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+                'source': 's3://bucket/wiki_docs/confluence/page.html'
+            }),
+            Document(page_content="policy content", metadata={
+                'filename': 'Mobile Device Policy.docx',
+                'source': 'ctoassistantconversationalapi/wiki_docs/final_docs_wiki/share_point/file.docx'
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=5, wiki_only=False)
+        
+        # Should include both documents
+        assert result is not None
+        assert len(result) == 2
+    
+    def test_wiki_only_default_is_false(self):
+        """Test that wiki_only parameter defaults to False."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="policy content", metadata={
+                'filename': 'Mobile Device Policy.docx',
+                'source': 's3://bucket/file.docx'
+            }),
+        ]
+        
+        # Call without wiki_only parameter
+        result = extract_kb_metadata(docs)
+        
+        # Should include the non-wiki document (wiki_only=False by default)
+        assert result is not None
+        assert len(result) == 1
+        assert 'Mobile Device Policy.docx' in result[0]['filename']
+    
+    def test_wiki_only_returns_none_when_no_wiki_docs(self):
+        """Test that wiki_only=True returns None when no wiki documents found."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="policy1", metadata={
+                'filename': 'Mobile Device Policy.docx',
+                'source': 's3://bucket/file1.docx'
+            }),
+            Document(page_content="policy2", metadata={
+                'filename': 'Data Governance Policy.docx',
+                'source': 's3://bucket/file2.docx'
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=5, wiki_only=True)
+        
+        # Should return None since no wiki documents found
+        assert result is None
+
+
+class TestExtractKBMetadataDeduplication:
+    """Test deduplication logic in extract_kb_metadata function."""
+    
+    def test_deduplication_removes_duplicate_s3_paths(self):
+        """Test that duplicate s3_path entries are deduplicated."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="content1", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+                'source': 's3://bucket/wiki_docs/confluence/page1.html'
+            }),
+            Document(page_content="content2", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+                'source': 's3://bucket/wiki_docs/confluence/page1.html'  # Same path as first doc
+            }),
+            Document(page_content="content3", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/67890',
+                'source': 's3://bucket/wiki_docs/confluence/page2.html'
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=10, wiki_only=True)
+        
+        # Should deduplicate - return only 2 unique entries
+        assert result is not None
+        assert len(result) == 2
+        assert result[0]['s3_path'] == 's3://bucket/wiki_docs/confluence/page1.html'
+        assert result[1]['s3_path'] == 's3://bucket/wiki_docs/confluence/page2.html'
+    
+    def test_deduplication_preserves_order(self):
+        """Test that deduplication preserves the order of first occurrence."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="c1", metadata={
+                'filename': 'file1.txt',
+                'source': 's3://bucket/file1.txt'
+            }),
+            Document(page_content="c2", metadata={
+                'filename': 'file2.txt',
+                'source': 's3://bucket/file2.txt'
+            }),
+            Document(page_content="c3", metadata={
+                'filename': 'file1.txt',  # Duplicate of first
+                'source': 's3://bucket/file1.txt'
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=10, wiki_only=False)
+        
+        # Should preserve order of first occurrence
+        assert result is not None
+        assert len(result) == 2
+        assert result[0]['filename'] == 'file1.txt'
+        assert result[1]['filename'] == 'file2.txt'
+    
+    def test_deduplication_with_wiki_only_filter(self):
+        """Test that deduplication works correctly with wiki_only filter."""
+        from src.utils.eval import extract_kb_metadata
+        
+        docs = [
+            Document(page_content="wiki1", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/111',
+                'source': 's3://bucket/wiki1.html'
+            }),
+            Document(page_content="policy1", metadata={
+                'filename': 'Policy1.docx',
+                'source': 'ctoassistantconversationalapi/wiki_docs/share_point/policy1.docx'
+            }),
+            Document(page_content="wiki1_dup", metadata={
+                'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/111',
+                'source': 's3://bucket/wiki1.html'  # Duplicate wiki
+            }),
+        ]
+        
+        result = extract_kb_metadata(docs, max_docs=10, wiki_only=True)
+        
+        # Should filter out policy and deduplicate wiki
+        assert result is not None
+        assert len(result) == 1  # Only 1 unique wiki document
+        assert 'https://iso-us-verisk.atlassian.net/wiki' in result[0]['filename']
+
+
 # ---------------------------------------------------------------------------
 # Environment-based Authentication Tests
 # ---------------------------------------------------------------------------
