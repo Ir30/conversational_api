@@ -59,9 +59,12 @@ class TestSendNotificationEmail:
 
         mock_jinja_env.return_value.get_template.assert_called_once_with('email_template.html')
         mock_send.assert_called_once()
+        assert mock_jinja_env.return_value.get_template.return_value.render.call_args.kwargs['APPROVAL_LINK'] == (
+            'https://test.example.com/security-questionnaire/review-questionnaire/123'
+        )
 
     def test_send_notification_email_uses_custom_template(self, mock_config, mock_jinja_env):
-        """Callers should be able to select a RICO-specific template."""
+        """An explicit RICO review URL is passed through to the selected template."""
         with patch('src.services.email_notification.send_email_security_questionnair') as mock_send:
             asyncio.run(
                 send_notification_email(
@@ -69,11 +72,24 @@ class TestSendNotificationEmail:
                     'user@verisk.com',
                     'RICO Document',
                     template_name='rico_email_template.html',
+                    approval_link='https://rico.test.example.com/review-questionnaire/123',
                 )
             )
 
         mock_jinja_env.return_value.get_template.assert_called_once_with('rico_email_template.html')
         mock_send.assert_called_once()
+        assert mock_jinja_env.return_value.get_template.return_value.render.call_args.kwargs['APPROVAL_LINK'] == (
+            'https://rico.test.example.com/review-questionnaire/123'
+        )
+
+    def test_explicit_approval_link_does_not_depend_on_template_name(self, mock_config, mock_jinja_env):
+        approval_link = 'https://review.example.com/review-questionnaire/456'
+
+        with patch('src.services.email_notification.send_email_security_questionnair'):
+            asyncio.run(send_notification_email(456, 'user@verisk.com', approval_link=approval_link))
+
+        render_kwargs = mock_jinja_env.return_value.get_template.return_value.render.call_args.kwargs
+        assert render_kwargs['APPROVAL_LINK'] == approval_link
 
 
 class TestEmailTemplates:
@@ -86,13 +102,12 @@ class TestEmailTemplates:
         assert 'Risk and Compliance' in template_text
         assert 'TechOps Platform' not in template_text
 
-    def test_rico_template_comments_out_review_link(self):
+    def test_rico_template_includes_review_link(self):
         template_path = Path(__file__).resolve().parents[2] / 'templates' / 'rico_email_template.html'
         template_text = template_path.read_text()
 
-        assert '<!--' in template_text
         assert 'Click <a href="{{ APPROVAL_LINK }}">here</a> to view the questionnaire.' in template_text
-        assert '-->' in template_text
+        assert '<!--' not in template_text
 
 
 class TestSendEmailSecurityQuestionnaire:
