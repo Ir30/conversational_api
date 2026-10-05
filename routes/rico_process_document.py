@@ -228,7 +228,7 @@ def _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, 
                 retriver_response = loop.run_until_complete(qr_eng_obj.retrieve_documents(question_text))
 
                 # LLM uses original retrieval order (unchanged behavior)
-                answer = loop.run_until_complete(chains.question_answer(retriver_response, question_text, chat_history))
+                answer = loop.run_until_complete(chains.question_answer_rico(retriver_response, question_text, chat_history))
 
                 # Create sorted copy for evaluation and metadata (by relevance score)
                 retriver_response_sorted = sort_by_relevance_score(retriver_response, size=config.retrieved_document_size)
@@ -388,6 +388,7 @@ def _process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, 
                     document_name,
                     sender_address=rico_from_addr,
                     template_name="rico_email_template.html",
+                    approval_link=f"{config.rico_front_end_url}/review-questionnaire/{submission_id}",
                 )
             )
         except Exception as email_error:

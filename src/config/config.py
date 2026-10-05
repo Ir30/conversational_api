@@ -11,7 +11,7 @@ env_variable_list = ['OPENAPI_VERSION', 'REGION', 'API_VERSION', 'OPENSEARCH:POR
                     'SF_USER','SF_PASSWORD','SF_ROLE','SF_WH','SF_AUTHENTICATOR','SF_ACCOUNT','SF_DATABASE','SF_VAULT_PATH',
                     'RICO_SF_OAUTH_VAULT_PATH','RICO_SF_WH','RICO_SF_ROLE','RICO_SF_OKTA_TOKEN_URL',
                     'RICO_SF_OKTA_JWKS_URL','RICO_SF_OKTA_AUDIENCE','RICO_SF_OKTA_ISSUER',
-                    'SMTP_HOST','SMTP_PORT','FRONT_END_URL','FROM_ADDR','RICO_FROM_ADDR',
+                    'SMTP_HOST','SMTP_PORT','FRONT_END_URL','RICO_FRONT_END_URL','FROM_ADDR','RICO_FROM_ADDR',
                     'EVAL_APP_ID','EVAL_VAULT_PATH','EVAL_TOKEN_URL','TOKEN_EXPIRY','EVAL_API_URL','LLMOPS_SNS_URL','LLMOPS_S3_BUCKET','LLMOPS_S3_PREFIX']
 
 def load_properties_configuration_file():
@@ -68,6 +68,7 @@ rico_sf_okta_token_url = env_variable['RICO_SF_OKTA_TOKEN_URL']
 rico_sf_okta_jwks_url = env_variable['RICO_SF_OKTA_JWKS_URL']
 rico_sf_okta_audience = env_variable['RICO_SF_OKTA_AUDIENCE']
 rico_sf_okta_issuer = env_variable['RICO_SF_OKTA_ISSUER']
+rico_front_end_url = env_variable['RICO_FRONT_END_URL']
 smtp_host = env_variable['SMTP_HOST']
 smtp_port = env_variable['SMTP_PORT']
 front_end_url = env_variable['FRONT_END_URL']
