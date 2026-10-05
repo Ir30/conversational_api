@@ -13,7 +13,7 @@ from src.config.config import smtp_host, smtp_port, front_end_url, from_addr, en
 import logging
 logger = logging.getLogger(__name__)
 
-async def send_notification_email(submission_id: int,email_id: str,document_name: str = "Document",sender_address: str = from_addr, template_name: str = "email_template.html"):
+async def send_notification_email(submission_id: int,email_id: str,document_name: str = "Document",sender_address: str = from_addr, template_name: str = "email_template.html", approval_link: str = None):
     try:
         to_email = [email_id if "@" in email_id else f"{email_id}@verisk.com"]
         template_dir = Path(__file__).resolve().parent.parent.parent / "templates"
@@ -27,7 +27,10 @@ async def send_notification_email(submission_id: int,email_id: str,document_name
         except TemplateNotFound as exc:
             logger.error(f"Email template missing: {exc}")
             raise  # Re-raise for background task error tracking
-        APPROVAL_LINK=f"{front_end_url}/security-questionnaire/review-questionnaire/{submission_id}"
+        if approval_link is None:
+            APPROVAL_LINK = f"{front_end_url}/security-questionnaire/review-questionnaire/{submission_id}"
+        else:
+            APPROVAL_LINK = approval_link
         html_body = template.render(submission_id=submission_id, document_name=document_name, APPROVAL_LINK=APPROVAL_LINK)
         
         send_email_security_questionnair(toaddr=to_email,subject=subject,content=html_body,fromaddr=sender_address)

@@ -88,7 +88,7 @@ from routes.rico_process_document import (
 )
 from src.db.rico_sf_helper import RicoSnowflake
 import src.db.rico_sf_helper as rico_sf_helper
-from src.config.config import rico_from_addr
+from src.config.config import rico_from_addr, rico_front_end_url
 
 
 @pytest.fixture
@@ -510,6 +510,9 @@ class TestRicoSpecificBehavior:
                     assert mock_send_email.call_args[0][1] == 'user@verisk.com'
                     assert mock_send_email.call_args.kwargs['sender_address'] == rico_from_addr
                     assert mock_send_email.call_args.kwargs['template_name'] == 'rico_email_template.html'
+                    assert mock_send_email.call_args.kwargs['approval_link'] == (
+                        f"{rico_front_end_url}/review-questionnaire/1002"
+                    )
             finally:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)

@@ -70,7 +70,37 @@ class Chains:
 
     def format_docs(self, docs):
         return "\n\n".join(doc.page_content for doc in docs)  
-      
+
+    def _is_rico_document(self, metadata):
+        haystack = f"{metadata.get('source', '')} {metadata.get('filename', '')}".lower()
+        return "rico" in haystack
+
+    def format_docs_rico(self, docs):
+        """Label each chunk with its source (rico/other) and last-modified date, when available."""
+        blocks = []
+        for doc in docs:
+            metadata = doc.metadata if isinstance(getattr(doc, "metadata", None), dict) else {}
+            source_tag = "rico" if self._is_rico_document(metadata) else "other"
+            last_modified = metadata.get("s3_last_modified")
+            label = f"Source: {source_tag}"
+            if last_modified:
+                label += f" | Last Modified: {last_modified}"
+            blocks.append(f"[{label}]\n{doc.page_content}")
+        return "\n\n".join(blocks)
+
+    @track_llm_call()
+    async def question_answer_rico(self, retriver_docs, question, memory):
+        retriver = self.format_docs_rico(retriver_docs)
+        salt = secrets.token_hex(8)
+        prompt = self.prompts.QUESTION_ANSWER_PROMPT_RICO
+        rag_chain_from_docs = (
+                {'context' : RunnableLambda(lambda _: retriver), 'question' : RunnablePassthrough(), 'salt' : RunnableLambda(lambda _: salt), 'chat_history': RunnableLambda(lambda _: memory)}
+                | prompt
+                | self.haiku_4_5_model
+                | StrOutputParser()
+        )
+        return await rag_chain_from_docs.ainvoke(question)
+
     @track_llm_call()
     async def question_answer(self,retriver_docs, question, memory, verbose=True):
         retriver = self.format_docs(retriver_docs)
