@@ -78,6 +78,15 @@ class QueryEngine():
                 high_faithfulness_docs = filter_by_faithfulness(retriver_response_sorted, min_faithfulness=6) if retriver_response_sorted else []
                 kb_source_docs = high_faithfulness_docs if high_faithfulness_docs else retriver_response_sorted
                 displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
+                
+                # Log all KB files BEFORE wiki-only filtering
+                if displayed_kb_docs:
+                    logger.info(f"[KB] Total KB files before wiki filtering: {len(displayed_kb_docs)}")
+                    for idx, doc in enumerate(displayed_kb_docs, start=1):
+                        filename = doc.metadata.get('filename', 'Unknown') if hasattr(doc, 'metadata') else 'Unknown'
+                        source = doc.metadata.get('source', 'N/A') if hasattr(doc, 'metadata') else 'N/A'
+                        logger.info(f"[KB] File {idx}: filename={filename} | source={source}")
+                
                 kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3, wiki_only=True) if displayed_kb_docs else None
                 
                 # Apply citations only using wiki documents (so citation numbers match KB metadata)
