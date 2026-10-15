@@ -250,11 +250,21 @@ class TestChat:
         assert 'Human: q' in chat.memory
 
     def test_save_memory_calls_redis(self, chat, mock_redis):
-        """save_memory calls redis.add_conversation; does not disable when valid."""
+        """save_memory calls redis.add_conversation with knowledge_base if provided."""
+        chat.valid = True
+        kb_data = [{"filename": "test.pdf", "s3_path": "path/to/test.pdf"}]
+        chat.save_memory('question?', 'answer!', knowledge_base=kb_data)
+        mock_redis.return_value.add_conversation.assert_called_once_with(
+            'u1', 'c1', 'question?', 'answer!', 'cto', knowledge_base=kb_data
+        )
+        mock_redis.return_value.disable_conversation.assert_not_called()
+
+    def test_save_memory_without_knowledge_base(self, chat, mock_redis):
+        """save_memory calls redis.add_conversation without knowledge_base if not provided."""
         chat.valid = True
         chat.save_memory('question?', 'answer!')
         mock_redis.return_value.add_conversation.assert_called_once_with(
-            'u1', 'c1', 'question?', 'answer!', 'cto'
+            'u1', 'c1', 'question?', 'answer!', 'cto', knowledge_base=None
         )
         mock_redis.return_value.disable_conversation.assert_not_called()
 
@@ -278,13 +288,15 @@ class TestChat:
         assert 'No More Service Allowed' in result['answer']
 
     def test_converse_calls_model_and_saves(self, chat, mock_redis):
-        """converse loads memory, calls model, processes response, and saves."""
+        """converse loads memory, calls model, processes response, and saves with knowledge_base."""
         mock_redis.return_value.get_disabled_conversation.return_value = False
         mock_redis.return_value.get_conversation_recent.return_value = []
+        kb_metadata = [{"filename": "https://wiki.example.com/page", "s3_path": "path/doc"}]
         chat.model = AsyncMock(return_value={
             'answer': 'The answer is 42.',
             'context': [],
             'question': 'hello',
+            'knowledge_base': kb_metadata,
             'status_code': 200
         })
 
@@ -296,7 +308,9 @@ class TestChat:
 
         assert result['status_code'] == 200
         assert 'answer' in result
-        mock_redis.return_value.add_conversation.assert_called_once()
+        # Verify add_conversation was called with knowledge_base
+        call_args = mock_redis.return_value.add_conversation.call_args
+        assert call_args[1]['knowledge_base'] == kb_metadata
 
     def test_process_response_strips_followup_tags(self, chat):
         """process_response removes follow-up XML tags from the answer."""
@@ -446,16 +460,21 @@ class TestQueryEngineCitationsAndKBMetadata:
                 asyncio.set_event_loop(None)
 
     def test_query_applies_citations_when_kb_metadata_available(self, mock_config, mock_chains):
-        """Test that query applies citations to answer when KB metadata is available"""
+        """Test that query applies citations to answer when KB metadata is available (wiki docs only)"""
+        # Use a wiki document so it passes the wiki filter
         mock_doc = Mock()
         mock_doc.page_content = "Test content"
-        mock_doc.metadata = {'filename': 'test.pdf', 'source': 's3://bucket/test.pdf'}
-        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'test.pdf'}]
+        mock_doc.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/test.pdf'
+        }
+        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345'}]
 
         with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
              patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
              patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
              patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.filter_to_wiki_documents', return_value=[mock_doc]) as mock_filter_wiki, \
              patch('src.services.model.inject_citations', new_callable=AsyncMock, return_value='Answer with [1] citations') as mock_inject:
             
             mock_retriever = AsyncMock()
@@ -469,7 +488,7 @@ class TestQueryEngineCitationsAndKBMetadata:
                 result = loop.run_until_complete(qe.query('test query', ''))
                 
                 assert result['status_code'] == 200
-                # inject_citations should be called when KB metadata is available and complete
+                # inject_citations should be called when KB metadata is available and wiki docs exist
                 mock_inject.assert_called_once()
                 assert result['answer'] == 'Answer with [1] citations'
                 assert result['knowledge_base'] == kb_metadata
@@ -631,6 +650,48 @@ class TestQueryEngineCitationsAndKBMetadata:
                 assert result['knowledge_base'] == kb_metadata_deduped
                 assert len(result['knowledge_base']) == 1
                 mock_inject.assert_called_once()
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
+
+    def test_query_excludes_kb_for_needs_clarification(self, mock_config, mock_chains):
+        """Test that query returns None for knowledge_base when answer is NEEDS_CLARIFICATION"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/test.pdf'
+        }
+        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345'}]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.filter_to_wiki_documents', return_value=[mock_doc]), \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock) as mock_inject:
+            
+            # Mock Chains to return NEEDS_CLARIFICATION response
+            mock_chains.return_value.question_answer = AsyncMock(
+                return_value="NEEDS_CLARIFICATION\nCould you please clarify what references you're looking for?"
+            )
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # NEEDS_CLARIFICATION responses should NOT include knowledge_base
+                assert result['knowledge_base'] is None
+                # And inject_citations should not have been called
+                mock_inject.assert_not_called()
+                assert 'NEEDS_CLARIFICATION' in result['answer']
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)

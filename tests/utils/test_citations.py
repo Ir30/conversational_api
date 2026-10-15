@@ -175,3 +175,48 @@ class TestHasWikiSources:
         ]
         
         assert _has_wiki_sources(docs) is True
+
+
+class TestInjectCitationsNeedsClarification:
+    """Test that NEEDS_CLARIFICATION responses skip citation injection."""
+    
+    @pytest.mark.asyncio
+    async def test_skips_citations_for_needs_clarification(self):
+        """Test that answers containing NEEDS_CLARIFICATION are returned without citations."""
+        from src.utils.citations import inject_citations
+        
+        answer = "NEEDS_CLARIFICATION\nCould you please clarify what you're looking for?"
+        docs = [
+            MockDocument(metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111'})
+        ]
+        
+        result = await inject_citations(query="test", answer=answer, source_docs=docs)
+        
+        # Should return the answer unchanged without citations
+        assert result == answer
+        assert "NEEDS_CLARIFICATION" in result
+        # No citation markers should be added
+        assert "[1]" not in result
+    
+    @pytest.mark.asyncio
+    async def test_applies_citations_to_normal_answer(self):
+        """Test that normal answers still get citation processing (integration check)."""
+        from src.utils.citations import inject_citations
+        
+        # This is a simplified test - full citation injection requires mocking ChatBedrock
+        # The key point is that non-NEEDS_CLARIFICATION answers proceed through citation logic
+        answer = "This is a normal answer about outages."
+        docs = [
+            MockDocument(metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111', 'source': 's3://bucket/doc1'}, 
+                        page_content="Outage procedures are important")
+        ]
+        
+        # Mock the ChatBedrock model
+        with patch('src.utils.citations.ChatBedrock'):
+            with patch('src.utils.citations.AWSClass'):
+                # Call inject_citations - it should attempt citation injection (not skip)
+                # The actual citation won't be added due to mocks, but it should reach that code path
+                result = await inject_citations(query="test", answer=answer, source_docs=docs)
+                
+                # Result should be the answer (possibly with citations added by mocked LLM)
+                assert "normal answer" in result

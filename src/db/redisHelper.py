@@ -40,15 +40,21 @@ class RedisHelper:
     def get_client(self):
         return self.redis_client
 
-    def add_conversation(self, user_id, conversation_id, user_msg, bot_msg, chat_type, ts=None):
+    def add_conversation(self, user_id, conversation_id, user_msg, bot_msg, chat_type, knowledge_base=None, ts=None):
         ts = ts if ts else time.time()
         data = {
             'userMsg': user_msg,
             'botMsg': bot_msg,
+        }
+        # Include knowledge_base if provided - right after botMsg
+        if knowledge_base:
+            data['knowledge_base'] = knowledge_base
+        # Add metadata fields after knowledge_base
+        data.update({
             'time': time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(ts)),
             'rating': 0,
             'comment': ''
-        }
+        })
         conv_key = f'{user_id}:{chat_type}:{conversation_id}'
         active_key = f'{user_id}:{chat_type}:active'
         self.redis_client.rpush(conv_key, json.dumps(data))

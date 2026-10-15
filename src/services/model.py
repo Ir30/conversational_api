@@ -16,7 +16,7 @@ import re
 import json
 from src.utils.process_docs_prompts import MULTIPLE_CHOICE_PROMPT, TEXT_PROMPT
 from src.utils.citations import inject_citations
-from src.utils.eval import extract_kb_metadata, filter_by_faithfulness, sort_by_relevance_score
+from src.utils.eval import extract_kb_metadata, filter_by_faithfulness, sort_by_relevance_score, filter_to_wiki_documents
 
 logger = logging.getLogger(__name__)
 
@@ -80,15 +80,23 @@ class QueryEngine():
                 displayed_kb_docs = kb_source_docs[:3] if kb_source_docs else []
                 kb_metadata = extract_kb_metadata(displayed_kb_docs, max_docs=3, wiki_only=True) if displayed_kb_docs else None
                 
-                # Apply citations if KB metadata is available (inject_citations will check for wiki sources internally)
+                # Apply citations only using wiki documents (so citation numbers match KB metadata)
                 if kb_metadata:
                     try:
-                        result_["answer"] = await inject_citations(query, result_["answer"], displayed_kb_docs)
+                        # Filter to only wiki docs for citation injection to ensure numbering matches KB metadata
+                        wiki_only_docs = filter_to_wiki_documents(displayed_kb_docs)
+                        if wiki_only_docs:
+                            result_["answer"] = await inject_citations(query, result_["answer"], wiki_only_docs)
                     except Exception as cite_error:
                         logger.error(f"Error applying citations: {cite_error}")
                         # Continue with answer and KB metadata intact
         except Exception as e:
             logger.error(f"Error extracting KB metadata: {e}")
+            kb_metadata = None
+        
+        # Exclude knowledge_base for NEEDS_CLARIFICATION responses (meta-response, not an answer)
+        if isinstance(result_.get("answer"), str) and "NEEDS_CLARIFICATION" in result_["answer"]:
+            logger.info("[RAG] Excluding knowledge_base for NEEDS_CLARIFICATION response")
             kb_metadata = None
         
         # Always include knowledge_base in response (either with metadata or None)
@@ -134,9 +142,9 @@ class Chat:
             logger.info(f'Memory load completed in {et} seconds.')
         return flag
  
-    def save_memory(self, question, answer):
+    def save_memory(self, question, answer, knowledge_base=None):
         st = time.time()
-        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer, self.chat_type)
+        self.redis.add_conversation(self.user_id, self.conversation_id, question, answer, self.chat_type, knowledge_base=knowledge_base)
         if not self.valid:
             self.redis.disable_conversation(self.user_id, self.conversation_id, self.chat_type)
         et = time.time() - st
@@ -150,7 +158,9 @@ class Chat:
         res = {}
         res = await self.model(query=question, memory=self.memory, verbose=verbose)
         res = self.process_response(question, res)
-        self.save_memory(question, res.get('answer'))
+        # Save conversation with knowledge_base if available
+        knowledge_base = res.get('knowledge_base')
+        self.save_memory(question, res.get('answer'), knowledge_base=knowledge_base)
         # self.redis.add_conversation(self.user_id, self.conversation_id, question, res.get('answer'),self.chat_type) 
         return res
     
