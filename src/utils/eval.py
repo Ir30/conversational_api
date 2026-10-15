@@ -537,6 +537,28 @@ def _is_wiki_document(metadata):
     return False
 
 
+def filter_to_wiki_documents(documents):
+    """
+    Filter a list of documents to only wiki (Confluence) documents.
+    
+    Args:
+        documents: List of LangChain Document objects
+        
+    Returns:
+        list: Filtered list containing only wiki documents
+    """
+    if not documents:
+        return []
+    
+    wiki_docs = []
+    for doc in documents:
+        metadata = doc.metadata if isinstance(getattr(doc, 'metadata', None), dict) else {}
+        if _is_wiki_document(metadata):
+            wiki_docs.append(doc)
+    
+    return wiki_docs
+
+
 def extract_kb_metadata(retriever_response, max_docs=3, wiki_only=False):
     """
     Extract S3 paths and filenames from retrieved documents with deduplication.

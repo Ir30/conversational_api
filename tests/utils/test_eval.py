@@ -29,6 +29,9 @@ from src.utils.eval import (
     determine_reason,
     eval_reason,
     extract_kb_filenames,
+    extract_kb_metadata,
+    _is_wiki_document,
+    filter_to_wiki_documents,
 )
 
 
@@ -1719,3 +1722,74 @@ class TestURLConstruction:
         
         called_url = mock_post.call_args[0][0]
         assert called_url == "https://example.com/api/v1/eval_reason"
+
+
+class TestFilterToWikiDocuments:
+    """Test filtering documents to only wiki (Confluence) documents."""
+    
+    def test_filters_to_only_wiki_documents(self):
+        """Test that function returns only wiki documents from mixed list."""
+        docs = [
+            Document(page_content="wiki1", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111'}),
+            Document(page_content="policy", metadata={'filename': 'Mobile Device Policy.docx'}),
+            Document(page_content="wiki2", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/B/pages/222'}),
+        ]
+        
+        result = filter_to_wiki_documents(docs)
+        
+        assert len(result) == 2
+        assert result[0].page_content == "wiki1"
+        assert result[1].page_content == "wiki2"
+    
+    def test_returns_empty_list_when_no_wiki_docs(self):
+        """Test that function returns empty list when no wiki documents present."""
+        docs = [
+            Document(page_content="policy1", metadata={'filename': 'Policy1.docx'}),
+            Document(page_content="policy2", metadata={'filename': 'Policy2.docx'}),
+        ]
+        
+        result = filter_to_wiki_documents(docs)
+        
+        assert result == []
+    
+    def test_returns_empty_list_for_none_input(self):
+        """Test that None input returns empty list."""
+        result = filter_to_wiki_documents(None)
+        
+        assert result == []
+    
+    def test_returns_empty_list_for_empty_input(self):
+        """Test that empty list input returns empty list."""
+        result = filter_to_wiki_documents([])
+        
+        assert result == []
+    
+    def test_preserves_document_order(self):
+        """Test that wiki documents maintain their original order."""
+        docs = [
+            Document(page_content="first_wiki", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111'}),
+            Document(page_content="policy", metadata={'filename': 'Policy.docx'}),
+            Document(page_content="second_wiki", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/B/pages/222'}),
+            Document(page_content="another_policy", metadata={'filename': 'Another.docx'}),
+            Document(page_content="third_wiki", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/C/pages/333'}),
+        ]
+        
+        result = filter_to_wiki_documents(docs)
+        
+        assert len(result) == 3
+        assert result[0].page_content == "first_wiki"
+        assert result[1].page_content == "second_wiki"
+        assert result[2].page_content == "third_wiki"
+    
+    def test_returns_all_docs_when_all_are_wiki(self):
+        """Test that all wiki documents are returned when input is all wiki."""
+        docs = [
+            Document(page_content="wiki1", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/A/pages/111'}),
+            Document(page_content="wiki2", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/B/pages/222'}),
+            Document(page_content="wiki3", metadata={'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/C/pages/333'}),
+        ]
+        
+        result = filter_to_wiki_documents(docs)
+        
+        assert len(result) == 3
+        assert result == docs
