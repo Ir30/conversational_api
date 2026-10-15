@@ -94,6 +94,11 @@ class QueryEngine():
             logger.error(f"Error extracting KB metadata: {e}")
             kb_metadata = None
         
+        # Exclude knowledge_base for NEEDS_CLARIFICATION responses (meta-response, not an answer)
+        if isinstance(result_.get("answer"), str) and "NEEDS_CLARIFICATION" in result_["answer"]:
+            logger.info("[RAG] Excluding knowledge_base for NEEDS_CLARIFICATION response")
+            kb_metadata = None
+        
         # Always include knowledge_base in response (either with metadata or None)
         result_["knowledge_base"] = kb_metadata
         

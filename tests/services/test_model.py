@@ -653,3 +653,45 @@ class TestQueryEngineCitationsAndKBMetadata:
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)
+
+    def test_query_excludes_kb_for_needs_clarification(self, mock_config, mock_chains):
+        """Test that query returns None for knowledge_base when answer is NEEDS_CLARIFICATION"""
+        mock_doc = Mock()
+        mock_doc.page_content = "Test content"
+        mock_doc.metadata = {
+            'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345',
+            'source': 's3://bucket/test.pdf'
+        }
+        kb_metadata = [{'s3_path': 's3://bucket/test.pdf', 'filename': 'https://iso-us-verisk.atlassian.net/wiki/spaces/ISOUTECH/pages/12345'}]
+
+        with patch.object(QueryEngine, 'construct_retriever') as mock_construct, \
+             patch('src.services.model.sort_by_relevance_score', return_value=[mock_doc]), \
+             patch('src.services.model.filter_by_faithfulness', return_value=[mock_doc]), \
+             patch('src.services.model.extract_kb_metadata', return_value=kb_metadata), \
+             patch('src.services.model.filter_to_wiki_documents', return_value=[mock_doc]), \
+             patch('src.services.model.inject_citations', new_callable=AsyncMock) as mock_inject:
+            
+            # Mock Chains to return NEEDS_CLARIFICATION response
+            mock_chains.return_value.question_answer = AsyncMock(
+                return_value="NEEDS_CLARIFICATION\nCould you please clarify what references you're looking for?"
+            )
+            
+            mock_retriever = AsyncMock()
+            mock_retriever.ainvoke = AsyncMock(return_value=[mock_doc])
+            mock_construct.return_value = mock_retriever
+
+            qe = QueryEngine(embedding_function=MagicMock())
+            loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(qe.query('test query', ''))
+                
+                assert result['status_code'] == 200
+                # NEEDS_CLARIFICATION responses should NOT include knowledge_base
+                assert result['knowledge_base'] is None
+                # And inject_citations should not have been called
+                mock_inject.assert_not_called()
+                assert 'NEEDS_CLARIFICATION' in result['answer']
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
