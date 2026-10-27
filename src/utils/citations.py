@@ -142,6 +142,11 @@ def _apply_citation_decisions(answer, decisions):
 async def inject_citations(query, answer, source_docs):
     """Append source markers to the original answer using LLM citation decisions - WIKI DOCS ONLY."""
     
+    # Skip citations for NEEDS_CLARIFICATION responses (meta-response, not an answer)
+    if isinstance(answer, str) and "NEEDS_CLARIFICATION" in answer:
+        logger.info("[CITATIONS] Skipping citations: answer requires clarification from user")
+        return answer
+    
     # Only apply citations if source documents contain wiki docs
     if not _has_wiki_sources(source_docs):
         logger.info("[CITATIONS] Skipping citations: no wiki documents in sources")

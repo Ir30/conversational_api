@@ -85,17 +85,19 @@ class TestRedisHelper:
         assert "Failed to parse Vault response as JSON" in str(exc_info.value)
 
     def test_add_conversation(self, mock_redis, mock_vault_api, mock_config):
-        """Test adding a conversation"""
+        """Test adding a conversation with knowledge_base"""
         helper = RedisHelper()
         mock_time = time.time()
         # ensure name key does not exist so set() is called
         mock_redis.exists.return_value = False
         
-        helper.add_conversation("user1", "conv1", "Hello", "Hi", "chat", ts=mock_time)
+        kb_data = [{"filename": "https://wiki.example.com/page", "s3_path": "path/doc"}]
+        helper.add_conversation("user1", "conv1", "Hello", "Hi", "chat", knowledge_base=kb_data, ts=mock_time)
         
         expected_data = {
             'userMsg': 'Hello',
             'botMsg': 'Hi',
+            'knowledge_base': kb_data,
             'time': time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(mock_time)),
             'rating': 0,
             'comment': ''
@@ -111,6 +113,28 @@ class TestRedisHelper:
         )
         mock_redis.exists.assert_called_once_with('user1:conv1:name')
         mock_redis.set.assert_called_once_with('user1:conv1:name', 'Hello')
+
+    def test_add_conversation_without_knowledge_base(self, mock_redis, mock_vault_api, mock_config):
+        """Test adding a conversation without knowledge_base"""
+        helper = RedisHelper()
+        mock_time = time.time()
+        mock_redis.exists.return_value = False
+        
+        helper.add_conversation("user1", "conv1", "Hello", "Hi", "chat", ts=mock_time)
+        
+        # knowledge_base should NOT be in data when not provided
+        expected_data = {
+            'userMsg': 'Hello',
+            'botMsg': 'Hi',
+            'time': time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(mock_time)),
+            'rating': 0,
+            'comment': ''
+        }
+        
+        mock_redis.rpush.assert_called_once_with(
+            'user1:chat:conv1',
+            json.dumps(expected_data)
+        )
 
     def test_get_conversation(self, mock_redis, mock_vault_api, mock_config):
         """Test retrieving a conversation"""
