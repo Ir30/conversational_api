@@ -23,7 +23,13 @@ sys.modules.setdefault("langchain_core.output_parsers", langchain_core_output_pa
 sys.modules.setdefault("langchain_core.prompts", langchain_core_prompts_mod)
 sys.modules.setdefault("langchain_core.prompts.chat", langchain_core_prompts_chat_mod)
 
-from src.utils.citations import _apply_citation_decisions, _parse_citation_decisions, _is_wiki_document, _has_wiki_sources
+from src.utils.citations import (
+    _apply_citation_decisions,
+    _has_wiki_sources,
+    _is_wiki_document,
+    _parse_citation_decisions,
+    _valid_citation_sources,
+)
 
 
 # Simple Document class for testing
@@ -40,6 +46,12 @@ def test_parses_citation_decisions_inside_json_fence():
     assert _parse_citation_decisions(response, line_count=3, source_count=3) == {2: [1, 2]}
 
 
+def test_parses_compact_json_fence_without_newlines():
+    response = '```json{"citations": [{"line": 1, "sources": [1]}]}```'
+
+    assert _parse_citation_decisions(response, line_count=1, source_count=1) == {1: [1]}
+
+
 def test_ignores_invalid_citation_lines_and_sources():
     response = """{
         "citations": [
@@ -52,12 +64,28 @@ def test_ignores_invalid_citation_lines_and_sources():
     assert _parse_citation_decisions(response, line_count=3, source_count=3) == {3: [2, 1]}
 
 
+def test_valid_citation_sources_handles_empty_collection():
+    assert _valid_citation_sources([], source_count=3) == []
+
+
+def test_valid_citation_sources_returns_first_two_unique_valid_sources():
+    assert _valid_citation_sources([0, 1, 1, 2, 3], source_count=3) == [1, 2]
+
+
 def test_appends_citation_markers_without_changing_answer_text():
     answer = "Heading\nA supported claim.\nAn uncited claim."
 
     result = _apply_citation_decisions(answer, {2: [1, 3]})
 
     assert result == "Heading\nA supported claim.[1][3]\nAn uncited claim."
+
+
+def test_ignores_citation_decisions_for_invalid_line_numbers():
+    answer = "First line\nSecond line"
+
+    result = _apply_citation_decisions(answer, {0: [1], 3: [2], "1": [3]})
+
+    assert result == answer
 
 
 class TestParseDecisionsMaxTwoCitations:

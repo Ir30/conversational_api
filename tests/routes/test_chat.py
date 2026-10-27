@@ -25,15 +25,19 @@ from starlette.testclient import TestClient
 
 # client will be created in setUpModule
 client = None
+_module_patcher = None
 
 
 def setUpModule():
 	"""Install lightweight fake modules and create TestClient after imports."""
-	global client
-	sys.modules["src.services.model"] = fake_services
-	sys.modules["src.db.redisHelper"] = fake_redis_mod
-	sys.modules["langchain"] = fake_langchain
-	sys.modules["langchain.schema"] = fake_schema
+	global client, _module_patcher
+	_module_patcher = patch.dict(sys.modules, {
+		"src.services.model": fake_services,
+		"src.db.redisHelper": fake_redis_mod,
+		"langchain": fake_langchain,
+		"langchain.schema": fake_schema,
+	})
+	_module_patcher.start()
 
 	# Import application router after shims are in place
 	from routes.chat import router
@@ -43,9 +47,8 @@ def setUpModule():
 
 
 def tearDownModule():
-	for name in ["src.services.model", "src.db.redisHelper", "langchain", "langchain.schema"]:
-		if name in sys.modules:
-			del sys.modules[name]
+	if _module_patcher is not None:
+		_module_patcher.stop()
 
 
 

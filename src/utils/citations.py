@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import re
 
 from langchain_aws import ChatBedrock
 from langchain_core.output_parsers import StrOutputParser
@@ -74,6 +73,16 @@ def _format_sources(source_docs):
     return "\n\n".join(sources)
 
 
+def _valid_citation_sources(sources, source_count):
+    valid_sources = []
+    for source in sources:
+        if isinstance(source, int) and 1 <= source <= source_count and source not in valid_sources:
+            valid_sources.append(source)
+            if len(valid_sources) == 2:
+                break
+    return valid_sources
+
+
 def _parse_citation_decisions(citation_response, line_count, source_count):
     """
     Parse LLM citation decisions and limit to max 2 sources per line.
@@ -87,7 +96,14 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
         dict: {line_number: [source1, source2]} with max 2 sources per line
     """
     try:
-        cleaned_response = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", citation_response)
+        cleaned_response = citation_response.strip()
+        if cleaned_response.startswith("```"):
+            cleaned_response = cleaned_response[3:]
+            if cleaned_response.startswith("json"):
+                cleaned_response = cleaned_response[4:]
+            cleaned_response = cleaned_response.lstrip()
+        if cleaned_response.endswith("```"):
+            cleaned_response = cleaned_response[:-3].rstrip()
         parsed_response = json.loads(cleaned_response)
         citations = parsed_response.get("citations", [])
     except (TypeError, json.JSONDecodeError, AttributeError):
@@ -103,14 +119,9 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
             continue
         if not isinstance(sources, list):
             continue
-        valid_sources = []
-        for source in sources:
-            if isinstance(source, int) and 1 <= source <= source_count and source not in valid_sources:
-                valid_sources.append(source)
-        
-        # Limit to max 2 sources per line
+        valid_sources = _valid_citation_sources(sources, source_count)
         if valid_sources:
-            decisions[line_number] = valid_sources[:2]
+            decisions[line_number] = valid_sources
     
     return decisions
 
@@ -118,6 +129,8 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
 def _apply_citation_decisions(answer, decisions):
     lines = answer.splitlines(keepends=True)
     for line_number, sources in decisions.items():
+        if not isinstance(line_number, int) or not 1 <= line_number <= len(lines):
+            continue
         index = line_number - 1
         line = lines[index]
         line_content = line.rstrip("\r\n")
