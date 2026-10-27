@@ -40,6 +40,12 @@ def test_parses_citation_decisions_inside_json_fence():
     assert _parse_citation_decisions(response, line_count=3, source_count=3) == {2: [1, 2]}
 
 
+def test_parses_compact_json_fence_without_newlines():
+    response = '```json{"citations": [{"line": 1, "sources": [1]}]}```'
+
+    assert _parse_citation_decisions(response, line_count=1, source_count=1) == {1: [1]}
+
+
 def test_ignores_invalid_citation_lines_and_sources():
     response = """{
         "citations": [
@@ -58,6 +64,14 @@ def test_appends_citation_markers_without_changing_answer_text():
     result = _apply_citation_decisions(answer, {2: [1, 3]})
 
     assert result == "Heading\nA supported claim.[1][3]\nAn uncited claim."
+
+
+def test_ignores_citation_decisions_for_invalid_line_numbers():
+    answer = "First line\nSecond line"
+
+    result = _apply_citation_decisions(answer, {0: [1], 3: [2], "1": [3]})
+
+    assert result == answer
 
 
 class TestParseDecisionsMaxTwoCitations:

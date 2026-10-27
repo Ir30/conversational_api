@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import re
 
 from langchain_aws import ChatBedrock
 from langchain_core.output_parsers import StrOutputParser
@@ -95,11 +94,14 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
         dict: {line_number: [source1, source2]} with max 2 sources per line
     """
     try:
-        cleaned_response = re.sub(
-            r"(?:^\s*```(?:json)?\s*)|(?:\s*```\s*$)",
-            "",
-            citation_response,
-        )
+        cleaned_response = citation_response.strip()
+        if cleaned_response.startswith("```"):
+            cleaned_response = cleaned_response[3:]
+            if cleaned_response.startswith("json"):
+                cleaned_response = cleaned_response[4:]
+            cleaned_response = cleaned_response.lstrip()
+        if cleaned_response.endswith("```"):
+            cleaned_response = cleaned_response[:-3].rstrip()
         parsed_response = json.loads(cleaned_response)
         citations = parsed_response.get("citations", [])
     except (TypeError, json.JSONDecodeError, AttributeError):
@@ -125,6 +127,8 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
 def _apply_citation_decisions(answer, decisions):
     lines = answer.splitlines(keepends=True)
     for line_number, sources in decisions.items():
+        if not isinstance(line_number, int) or not 1 <= line_number <= len(lines):
+            continue
         index = line_number - 1
         line = lines[index]
         line_content = line.rstrip("\r\n")
