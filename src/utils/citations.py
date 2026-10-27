@@ -78,7 +78,9 @@ def _valid_citation_sources(sources, source_count):
     for source in sources:
         if isinstance(source, int) and 1 <= source <= source_count and source not in valid_sources:
             valid_sources.append(source)
-    return valid_sources[:2]
+            if len(valid_sources) == 2:
+                break
+    return valid_sources
 
 
 def _parse_citation_decisions(citation_response, line_count, source_count):
