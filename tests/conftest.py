@@ -54,6 +54,18 @@ _TEST_ENV_VARS = {
     'EVAL_TOKEN_URL': 'http://localhost:8000/token',
     'EVAL_API_URL': 'http://localhost:8000/test/eval/eval_reason',
     'TOKEN_EXPIRY': '55',
+    'RICO_SF_OAUTH_VAULT_PATH': 'test/rico/snowflake/oauth',
+    'RICO_SF_WH': 'test-rico-warehouse',
+    'RICO_SF_ROLE': 'test-rico-role',
+    'RICO_SF_OKTA_TOKEN_URL': 'http://localhost:8000/oauth/token',
+    'RICO_SF_OKTA_JWKS_URL': 'http://localhost:8000/oauth/keys',
+    'RICO_SF_OKTA_AUDIENCE': 'test-audience',
+    'RICO_SF_OKTA_ISSUER': 'http://localhost:8000',
+    'RICO_FRONT_END_URL': 'http://localhost:3001',
+    'RICO_FROM_ADDR': 'rico-test@test.com',
+    'LLMOPS_SNS_URL': 'arn:aws:sns:us-east-1:123456789012:test-llmops-topic',
+    'LLMOPS_S3_BUCKET': 'test-llmops-bucket',
+    'LLMOPS_S3_PREFIX': 'test-llmops-prefix',
 }
 os.environ.update(_TEST_ENV_VARS)
 

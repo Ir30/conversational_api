@@ -74,6 +74,14 @@ def _format_sources(source_docs):
     return "\n\n".join(sources)
 
 
+def _valid_citation_sources(sources, source_count):
+    valid_sources = []
+    for source in sources:
+        if isinstance(source, int) and 1 <= source <= source_count and source not in valid_sources:
+            valid_sources.append(source)
+    return valid_sources[:2]
+
+
 def _parse_citation_decisions(citation_response, line_count, source_count):
     """
     Parse LLM citation decisions and limit to max 2 sources per line.
@@ -87,7 +95,11 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
         dict: {line_number: [source1, source2]} with max 2 sources per line
     """
     try:
-        cleaned_response = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", citation_response)
+        cleaned_response = re.sub(
+            r"(?:^\s*```(?:json)?\s*)|(?:\s*```\s*$)",
+            "",
+            citation_response,
+        )
         parsed_response = json.loads(cleaned_response)
         citations = parsed_response.get("citations", [])
     except (TypeError, json.JSONDecodeError, AttributeError):
@@ -103,14 +115,9 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
             continue
         if not isinstance(sources, list):
             continue
-        valid_sources = []
-        for source in sources:
-            if isinstance(source, int) and 1 <= source <= source_count and source not in valid_sources:
-                valid_sources.append(source)
-        
-        # Limit to max 2 sources per line
+        valid_sources = _valid_citation_sources(sources, source_count)
         if valid_sources:
-            decisions[line_number] = valid_sources[:2]
+            decisions[line_number] = valid_sources
     
     return decisions
 
