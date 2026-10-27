@@ -634,3 +634,186 @@ class TestQueryEngineCitationsAndKBMetadata:
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)
+
+
+def make_uninitialized_chat():
+    chat = Chat.__new__(Chat)
+    chat.memory = ''
+    chat.user_id = 'coverage-user'
+    chat.conversation_id = 'coverage-conversation'
+    chat.chat_type = 'cto'
+    chat.model = MagicMock(embedding_function=MagicMock())
+    return chat
+
+
+def test_construct_retriever_builds_hybrid_retrievers(mock_config):
+    client = Mock()
+    with patch('src.services.model.OpenSearchHelper') as helper_class, \
+         patch('src.services.model.OSRetriver') as retriever_class, \
+         patch('src.services.model.EnsembleRetriever') as ensemble_class:
+        helper_class.return_value.os_client.return_value = client
+
+        result = QueryEngine(MagicMock()).construct_retriever(size=7)
+
+    assert result is ensemble_class.return_value
+    assert helper_class.return_value.os_client.called
+    assert retriever_class.call_count == 2
+    assert ensemble_class.call_args.kwargs['weights'] == [0.5, 0.5]
+    assert ensemble_class.call_args.kwargs['c'] == 60
+
+
+def test_query_returns_cited_answer_and_updates_metadata():
+    document = Mock()
+    metadata = [{'filename': 'wiki page'}]
+    engine = QueryEngine(MagicMock())
+    engine.retrieve_documents = AsyncMock(return_value=[document])
+
+    with patch('src.services.model.Chains') as chains, \
+         patch('src.services.model.sort_by_relevance_score', return_value=[document]), \
+         patch('src.services.model.filter_by_faithfulness', return_value=[document]), \
+         patch('src.services.model.extract_kb_metadata', return_value=metadata), \
+         patch('src.services.model.inject_citations', new_callable=AsyncMock, return_value='Cited answer') as inject:
+        chains.return_value.question_answer = AsyncMock(return_value='Original answer')
+
+        result = asyncio.run(engine.query('question', 'prior memory', verbose=False))
+
+    assert result['answer'] == 'Cited answer'
+    assert result['knowledge_base'] == metadata
+    assert result['status_code'] == 200
+    chains.return_value.question_answer.assert_awaited_once_with(
+        retriver_docs=[document],
+        question='question',
+        memory='prior memory\nHuman: question\n',
+        verbose=False,
+    )
+    inject.assert_awaited_once_with('question', 'Original answer', [document])
+
+
+def test_query_keeps_answer_when_metadata_extraction_fails():
+    document = Mock()
+    engine = QueryEngine(MagicMock())
+    engine.retrieve_documents = AsyncMock(return_value=[document])
+
+    with patch('src.services.model.Chains') as chains, \
+         patch('src.services.model.sort_by_relevance_score', side_effect=ValueError('bad metadata')):
+        chains.return_value.question_answer = AsyncMock(return_value='Original answer')
+
+        result = asyncio.run(engine.query('question', ''))
+
+    assert result['answer'] == 'Original answer'
+    assert result['knowledge_base'] is None
+    assert result['status_code'] == 200
+
+
+def test_query_keeps_answer_when_citation_injection_fails():
+    document = Mock()
+    engine = QueryEngine(MagicMock())
+    engine.retrieve_documents = AsyncMock(return_value=[document])
+
+    with patch('src.services.model.Chains') as chains, \
+         patch('src.services.model.sort_by_relevance_score', return_value=[document]), \
+         patch('src.services.model.filter_by_faithfulness', return_value=[document]), \
+         patch('src.services.model.extract_kb_metadata', return_value=[{'filename': 'wiki'}]), \
+         patch('src.services.model.inject_citations', new_callable=AsyncMock, side_effect=RuntimeError('failed')):
+        chains.return_value.question_answer = AsyncMock(return_value='Original answer')
+
+        result = asyncio.run(engine.query('question', ''))
+
+    assert result['answer'] == 'Original answer'
+    assert result['knowledge_base'] == [{'filename': 'wiki'}]
+
+
+def test_chat_load_memory_and_save_memory_without_external_services():
+    chat = make_uninitialized_chat()
+    chat.redis = MagicMock()
+    chat.redis.get_disabled_conversation.return_value = False
+    chat.redis.get_conversation_recent.return_value = [
+        json.dumps({'userMsg': 'first', 'botMsg': 'reply'}),
+        {'userMsg': 'second', 'botMsg': 'answer'},
+    ]
+
+    assert chat.load_memory() is True
+    assert 'Human: first\nAssistant: reply' in chat.memory
+    assert 'Human: second\nAssistant: answer' in chat.memory
+
+    chat.valid = False
+    chat.save_memory('question', 'answer')
+    chat.redis.add_conversation.assert_called_once_with(
+        'coverage-user', 'coverage-conversation', 'question', 'answer', 'cto'
+    )
+    chat.redis.disable_conversation.assert_called_once_with(
+        'coverage-user', 'coverage-conversation', 'cto'
+    )
+
+
+def test_chat_load_memory_returns_false_for_disabled_conversation():
+    chat = make_uninitialized_chat()
+    chat.redis = MagicMock()
+    chat.redis.get_disabled_conversation.return_value = True
+
+    assert chat.load_memory() is False
+    chat.redis.get_conversation_recent.assert_not_called()
+
+
+def test_chat_converse_processes_and_saves_valid_response():
+    chat = make_uninitialized_chat()
+    chat.load_memory = Mock(return_value=True)
+    chat.model = AsyncMock(return_value={
+        'answer': 'Based on the documents,\nA claim.<follow up></follow up>',
+        'status_code': 200,
+    })
+    chat.save_memory = Mock()
+
+    result = asyncio.run(chat.converse('question', verbose=False))
+
+    assert result['answer'] == 'A claim.'
+    chat.model.assert_awaited_once_with(query='question', memory='', verbose=False)
+    chat.save_memory.assert_called_once_with('question', 'A claim.')
+
+
+@pytest.mark.parametrize(
+    'answer, expected',
+    [
+        ('Option A', 'Option A'),
+        ('I recommend Option B.', 'Option B'),
+        ('No match', 'Option A'),
+    ],
+)
+def test_get_response_by_type_matches_or_defaults_multiple_choice(answer, expected):
+    chat = make_uninitialized_chat()
+    with patch('src.services.model.QueryEngine') as query_engine:
+        query_engine.return_value.query = AsyncMock(return_value={
+            'answer': answer,
+            'status_code': 200,
+        })
+
+        result = asyncio.run(chat.get_response_by_type(
+            DummyQItem('Pick one?', 'multiple_choice', ['Option A', 'Option B'])
+        ))
+
+    assert result['answer'] == expected
+    assert result['question_type'] == 'multiple_choice'
+
+
+def test_get_response_by_type_returns_text_response():
+    chat = make_uninitialized_chat()
+    with patch('src.services.model.QueryEngine') as query_engine:
+        query_engine.return_value.query = AsyncMock(return_value={
+            'answer': '<b>Text response</b>',
+            'status_code': 200,
+        })
+
+        result = asyncio.run(chat.get_response_by_type(DummyQItem('Question?')))
+
+    assert result['answer'] == 'Text response'
+    assert result['question_type'] == 'text'
+    assert result['status_code'] == 200
+
+
+def test_process_docs_returns_gathered_responses():
+    chat = make_uninitialized_chat()
+    chat.get_response_by_type = AsyncMock(side_effect=[{'answer': 'one'}, {'answer': 'two'}])
+
+    results = asyncio.run(chat.process_docs([DummyQItem('one'), DummyQItem('two')]))
+
+    assert results == [{'answer': 'one'}, {'answer': 'two'}]
