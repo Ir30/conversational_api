@@ -88,7 +88,7 @@ def _parse_citation_decisions(citation_response, line_count, source_count):
     Parse LLM citation decisions and limit to max 2 sources per line.
     
     Args:
-        citation_response: JSON response from LLM with citations
+        citation_response: JSON response from LLM with citations injected
         line_count: Number of lines in numbered answer
         source_count: Number of available sources (max 3)
         
