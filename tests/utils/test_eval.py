@@ -9,6 +9,7 @@ This module provides comprehensive test coverage for:
 - Evaluator API calls (mocked)
 """
 
+import logging
 import pytest
 from unittest.mock import MagicMock, patch, call, Mock
 import json
@@ -844,7 +845,7 @@ class TestExtractKBFilenames:
         """Test extraction from 'source' path when no direct filename field exists."""
         docs = [
             Document(page_content="content", metadata={"source": "/path/to/document.pdf"}),
-            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.txt"}),
+            Document(page_content="content", metadata={"source": "C:/Users/docs/file.txt"}),
         ]
         result = extract_kb_filenames(docs)
         assert result == ["document.pdf", "file.txt"]
@@ -1141,15 +1142,15 @@ class TestExtractKBMetadata:
         assert result[1]["filename"] == "file2.docx"
         assert result[2]["filename"] == "file3.txt"
     
-    def test_handles_windows_style_paths(self):
-        """Test extraction from Windows-style paths."""
+    def test_handles_drive_prefixed_forward_slash_paths(self):
+        """Test extraction from drive-prefixed paths with portable separators."""
         from src.utils.eval import extract_kb_metadata
         docs = [
-            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.pdf"}),
+            Document(page_content="content", metadata={"source": "C:/Users/docs/file.pdf"}),
         ]
         result = extract_kb_metadata(docs)
         assert result[0]["filename"] == "file.pdf"
-        assert "C:\\Users\\docs\\file.pdf" in result[0]["s3_path"]
+        assert "C:/Users/docs/file.pdf" in result[0]["s3_path"]
     
     @patch('src.utils.eval.logger')
     def test_logs_extraction_progress(self, mock_logger):
@@ -1486,9 +1487,10 @@ class TestEnvironmentBasedAuthentication:
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
-    def test_eval_context_relevancy_skips_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
-        """Test that eval_context_relevancy skips token generation for 'uat' environment (ALB routing)."""
+    def test_eval_context_relevancy_uses_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy uses token authentication for 'uat' environment."""
         _mock_cfg(mock_cfg, env='uat')
+        mock_token_gen.return_value.get_app_access_token.return_value = "uat_token"
         resp = MagicMock()
         resp.status_code = 200
         resp.text = "{'context_relevancy': {'score': [9, 8, 7]}}"
@@ -1496,20 +1498,18 @@ class TestEnvironmentBasedAuthentication:
         
         eval_context_relevancy("uat query", ["context"])
         
-        # Verify token was NOT generated
-        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
         
-        # Verify Authorization header was NOT included
         _, kwargs = mock_post.call_args
-        assert "Authorization" not in kwargs['headers']
-        assert "Content-Type" in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer uat_token"
     
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
-    def test_eval_context_relevancy_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
-        """Test that eval_context_relevancy skips token generation for 'prod' environment (ALB routing)."""
+    def test_eval_context_relevancy_uses_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_context_relevancy uses token authentication for 'prod' environment."""
         _mock_cfg(mock_cfg, env='prod')
+        mock_token_gen.return_value.get_app_access_token.return_value = "prod_token"
         resp = MagicMock()
         resp.status_code = 200
         resp.text = "{'context_relevancy': {'score': [10, 9, 8]}}"
@@ -1517,12 +1517,10 @@ class TestEnvironmentBasedAuthentication:
         
         eval_context_relevancy("prod query", ["context"])
         
-        # Verify token was NOT generated
-        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
         
-        # Verify Authorization header was NOT included
         _, kwargs = mock_post.call_args
-        assert "Authorization" not in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer prod_token"
     
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
@@ -1549,9 +1547,10 @@ class TestEnvironmentBasedAuthentication:
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
-    def test_eval_faithful_answer_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
-        """Test that eval_faithful_answer skips token generation for 'prod' environment."""
+    def test_eval_faithful_answer_uses_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_faithful_answer uses token authentication for 'prod' environment."""
         _mock_cfg(mock_cfg, env='prod')
+        mock_token_gen.return_value.get_app_access_token.return_value = "prod_token"
         resp = MagicMock()
         resp.status_code = 200
         resp.text = "{'answer_relevancy': {'score': 10}, 'faithfulness': {'score': [9, 9, 10]}}"
@@ -1559,12 +1558,30 @@ class TestEnvironmentBasedAuthentication:
         
         eval_faithful_answer("query", ["context"], "answer")
         
-        # Verify token was NOT generated
-        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
         
-        # Verify Authorization header was NOT included
         _, kwargs = mock_post.call_args
-        assert "Authorization" not in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer prod_token"
+
+    @pytest.mark.parametrize(('env', 'token'), [('accp', 'accp_token'), ('uat', 'uat_token')])
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_eval_faithful_answer_uses_token_for_accp_and_uat_envs(
+        self, mock_token_gen, mock_post, mock_cfg, env, token
+    ):
+        _mock_cfg(mock_cfg, env=env)
+        mock_token_gen.return_value.get_app_access_token.return_value = token
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = "{'answer_relevancy': {'score': 10}, 'faithfulness': {'score': [9]}}"
+        mock_post.return_value = resp
+
+        eval_faithful_answer("query", ["context"], "answer")
+
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
+        _, kwargs = mock_post.call_args
+        assert kwargs['headers']["Authorization"] == f"Bearer {token}"
     
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
@@ -1621,9 +1638,10 @@ class TestEnvironmentBasedAuthentication:
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
-    def test_eval_reason_skips_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
-        """Test that eval_reason skips token generation for 'uat' environment."""
+    def test_eval_reason_uses_token_for_uat_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason uses token authentication for 'uat' environment."""
         _mock_cfg(mock_cfg, env='uat')
+        mock_token_gen.return_value.get_app_access_token.return_value = "uat_token"
         resp = MagicMock()
         resp.status_code = 200
         resp.json.return_value = {
@@ -1635,19 +1653,18 @@ class TestEnvironmentBasedAuthentication:
         
         eval_reason("query", ["context"], "answer")
         
-        # Verify token was NOT generated
-        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
         
-        # Verify Authorization header was NOT included
         _, kwargs = mock_post.call_args
-        assert "Authorization" not in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer uat_token"
     
     @patch('src.utils.eval.config')
     @patch('src.utils.eval.requests.post')
     @patch('src.utils.eval.GenerateToken')
-    def test_eval_reason_skips_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
-        """Test that eval_reason skips token generation for 'prod' environment."""
+    def test_eval_reason_uses_token_for_prod_env(self, mock_token_gen, mock_post, mock_cfg):
+        """Test that eval_reason uses token authentication for 'prod' environment."""
         _mock_cfg(mock_cfg, env='prod')
+        mock_token_gen.return_value.get_app_access_token.return_value = "prod_token"
         resp = MagicMock()
         resp.status_code = 200
         resp.json.return_value = {
@@ -1659,12 +1676,38 @@ class TestEnvironmentBasedAuthentication:
         
         eval_reason("query", ["context"], "answer")
         
-        # Verify token was NOT generated
-        mock_token_gen.return_value.get_app_access_token.assert_not_called()
+        mock_token_gen.return_value.get_app_access_token.assert_called_once()
         
-        # Verify Authorization header was NOT included
         _, kwargs = mock_post.call_args
-        assert "Authorization" not in kwargs['headers']
+        assert kwargs['headers']["Authorization"] == "Bearer prod_token"
+
+    @pytest.mark.parametrize(
+        "eval_function, args, expected",
+        [
+            (eval_context_relevancy, ("query", ["context"]), None),
+            (eval_faithful_answer, ("query", ["context"], "answer"), (None, None)),
+            (eval_reason, ("query", ["context"], "answer"), (0, "Evaluator API Break", None, [])),
+        ],
+    )
+    @patch('src.utils.eval.config')
+    @patch('src.utils.eval.requests.post')
+    @patch('src.utils.eval.GenerateToken')
+    def test_token_failure_logs_environment_and_skips_request(
+        self, mock_token_gen, mock_post, mock_cfg, caplog,
+        eval_function, args, expected,
+    ):
+        _mock_cfg(mock_cfg, env='uat')
+        mock_token_gen.return_value.get_app_access_token.side_effect = RuntimeError(
+            "Vault unavailable"
+        )
+
+        with caplog.at_level(logging.ERROR, logger="src.utils.eval"):
+            result = eval_function(*args)
+
+        assert result == expected
+        assert "uat environment" in caplog.text
+        assert "Vault unavailable" in caplog.text
+        mock_post.assert_not_called()
 
 
 class TestURLConstruction:
