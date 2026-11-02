@@ -158,6 +158,17 @@ def _serialize_contexts(ret_contexts, max_total_length=None):
     return result
 
 
+def _eval_headers():
+    access_token = GenerateToken().get_app_access_token(
+        config.eval_app_id,
+        config.eval_vault_path,
+    )
+    return {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {access_token}",
+    }
+
+
 def eval_context_relevancy(query, ret_contexts):
     """
     Evaluate the relevancy of retrieved contexts to the query.
@@ -173,17 +184,7 @@ def eval_context_relevancy(query, ret_contexts):
             "retrieval_context": serialized_contexts
         }
         
-        # Environment-based authentication logic
-        headers = {"Content-Type": "application/json"}
-        
-        # For test/accp: generate token and add to headers
-        if config.env in ['test', 'accp']:
-            generate_token = GenerateToken()
-            access_token = generate_token.get_app_access_token(
-                config.eval_app_id,
-                config.eval_vault_path
-            )
-            headers["Authorization"] = f"Bearer {access_token}"
+        headers = _eval_headers()
         
         # Use the configured EVAL_API_URL and replace endpoint
         url = config.eval_api_url.replace('/eval_reason', '/eval_context')
@@ -197,7 +198,12 @@ def eval_context_relevancy(query, ret_contexts):
         )
         
         if response.status_code != 200:
-            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            logger.error(
+                "[EVAL] Evaluator API returned %s for %s environment: %s",
+                response.status_code,
+                config.env,
+                response.text,
+            )
             return None
         
         result = ast.literal_eval(response.text)
@@ -206,7 +212,12 @@ def eval_context_relevancy(query, ret_contexts):
         return metric_values
         
     except Exception as e:
-        logger.error(f"[EVAL] ERROR in eval_context_relevancy: {str(e)}", exc_info=True)
+        logger.error(
+            "[EVAL] ERROR in eval_context_relevancy for %s environment: %s",
+            config.env,
+            e,
+            exc_info=True,
+        )
         traceback.print_exc()
         return None
 
@@ -227,17 +238,7 @@ def eval_faithful_answer(query, ret_contexts, response):
             "llm_output": response
         }
         
-        # Environment-based authentication logic
-        headers = {"Content-Type": "application/json"}
-        
-        # For test/accp: generate token and add to headers
-        if config.env in ['test', 'accp']:
-            generate_token = GenerateToken()
-            access_token = generate_token.get_app_access_token(
-                config.eval_app_id,
-                config.eval_vault_path
-            )
-            headers["Authorization"] = f"Bearer {access_token}"
+        headers = _eval_headers()
         
         # Use the configured EVAL_API_URL and replace endpoint
         url = config.eval_api_url.replace('/eval_reason', '/eval_faithful_answer_score')
@@ -251,7 +252,12 @@ def eval_faithful_answer(query, ret_contexts, response):
         )
         
         if response.status_code != 200:
-            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            logger.error(
+                "[EVAL] Evaluator API returned %s for %s environment: %s",
+                response.status_code,
+                config.env,
+                response.text,
+            )
             return None, None
         
         result = ast.literal_eval(response.text)
@@ -262,7 +268,12 @@ def eval_faithful_answer(query, ret_contexts, response):
         return answer_relevancy_score, faithfulness_score
         
     except Exception as e:
-        logger.error(f"[EVAL] ERROR in eval_faithful_answer: {str(e)}", exc_info=True)
+        logger.error(
+            "[EVAL] ERROR in eval_faithful_answer for %s environment: %s",
+            config.env,
+            e,
+            exc_info=True,
+        )
         traceback.print_exc()
         return None, None
 
@@ -407,21 +418,8 @@ def eval_reason(query, retrieval_context, llm_output):
             "llm_output": llm_output
         }
         
-        # Environment-based authentication logic
-        headers = {"Content-Type": "application/json"}
-        
-        # For test/accp: generate token and add to headers
-        if config.env in ['test', 'accp']:
-            generate_token = GenerateToken()
-            access_token = generate_token.get_app_access_token(
-                config.eval_app_id,
-                config.eval_vault_path
-            )
-            headers["Authorization"] = f"Bearer {access_token}"
-            logger.info(f"[EVAL] Using token-based auth for {config.env} environment")
-        else:
-            # For uat/prod: no token needed (ALB handles routing)
-            logger.info(f"[EVAL] Using ALB direct access for {config.env} environment (no token)")
+        headers = _eval_headers()
+        logger.info("[EVAL] Using token-based auth for %s environment", config.env)
         
         # Use the configured EVAL_API_URL directly
         url = config.eval_api_url
@@ -435,7 +433,12 @@ def eval_reason(query, retrieval_context, llm_output):
         )
         
         if response.status_code != 200:
-            logger.error(f"[EVAL] Evaluator API returned {response.status_code}: {response.text}")
+            logger.error(
+                "[EVAL] Evaluator API returned %s for %s environment: %s",
+                response.status_code,
+                config.env,
+                response.text,
+            )
             return 0, "Evaluator API Break", None, []
 
         result = response.json()
@@ -449,7 +452,12 @@ def eval_reason(query, retrieval_context, llm_output):
         return confidence_score, reason_code, user_message, faithfulness_scores
         
     except Exception as e:
-        logger.error(f"[EVAL] ERROR in eval_reason: {str(e)}", exc_info=True)
+        logger.error(
+            "[EVAL] ERROR in eval_reason for %s environment: %s",
+            config.env,
+            e,
+            exc_info=True,
+        )
         traceback.print_exc()
         return 0, "Evaluator API Break", None, []
 
