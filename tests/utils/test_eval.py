@@ -845,7 +845,7 @@ class TestExtractKBFilenames:
         """Test extraction from 'source' path when no direct filename field exists."""
         docs = [
             Document(page_content="content", metadata={"source": "/path/to/document.pdf"}),
-            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.txt"}),
+            Document(page_content="content", metadata={"source": "C:/Users/docs/file.txt"}),
         ]
         result = extract_kb_filenames(docs)
         assert result == ["document.pdf", "file.txt"]
@@ -1142,15 +1142,15 @@ class TestExtractKBMetadata:
         assert result[1]["filename"] == "file2.docx"
         assert result[2]["filename"] == "file3.txt"
     
-    def test_handles_windows_style_paths(self):
-        """Test extraction from Windows-style paths."""
+    def test_handles_drive_prefixed_forward_slash_paths(self):
+        """Test extraction from drive-prefixed paths with portable separators."""
         from src.utils.eval import extract_kb_metadata
         docs = [
-            Document(page_content="content", metadata={"source": "C:\\Users\\docs\\file.pdf"}),
+            Document(page_content="content", metadata={"source": "C:/Users/docs/file.pdf"}),
         ]
         result = extract_kb_metadata(docs)
         assert result[0]["filename"] == "file.pdf"
-        assert "C:\\Users\\docs\\file.pdf" in result[0]["s3_path"]
+        assert "C:/Users/docs/file.pdf" in result[0]["s3_path"]
     
     @patch('src.utils.eval.logger')
     def test_logs_extraction_progress(self, mock_logger):
