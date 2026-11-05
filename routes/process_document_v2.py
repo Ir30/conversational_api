@@ -242,7 +242,7 @@ def process_llm_and_upload(temp_file_path, bucket, output_s3_path, entity_key, s
                 # Valid answer (including NEEDS_CLARIFICATION): call eval API
                 try:
                     logger.info(f"[PROCESS] Calling eval_reason API for question: {question_text}")
-                    # Use sorted version for evaluation (best chunks prioritized)
+                    # Using sorted version for evaluation (best chunks prioritized)
                     confidence_score, reason_code, user_message, faithfulness_scores = eval_reason(question_text, retriver_response_sorted, answer)
                     
                     # Combine reason_code and user_message into single reason field
