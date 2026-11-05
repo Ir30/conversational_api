@@ -22,7 +22,7 @@ Rules:
 - Extract section_title that the group of questions belong:
    - The section title may be present at the top of the text or before the questions.
    - The section title may also be present within each question row as well.
-   - If no section title is found, use None as the section title.
+  - If no section title is found, use JSON null as the section title, never Python None or the string "null".
    - Identify the correct positioning of the section title for each question or group of questions.
 - Final output = ONLY a JSON array, no explanations.
 - No truncation.
@@ -46,8 +46,9 @@ Rules:
 1. Text question:
 {{
   "question": "What plans does Verisk Analytics, Inc have in place to lessen business disruptions and security breaches",
-  "question_type": "text"
-  "question_label": "1"
+  "question_type": "text",
+  "question_label": "1",
+  "section_title": null
 }}
 
 2. Multiple choice:
@@ -69,27 +70,29 @@ Rules:
 4. Binary with follow-up -> treat as text:
 {{
   "question": "Does Verisk Analytics, Inc have alternative locations for running business in case of emergencies or disruptions? If so, please elaborate.",
-  "question_type": "text"
+  "question_type": "text",
   "question_label": "4"
 }}
 
 5. Composite (keep together): questions with sub-items: Was the Business Continuity Plan last tested in the last 12 months? Date Last Tested? Did this test include processes that support functions provided to QBE?
+[
 {{
   "question": "Was the Business Continuity Plan last tested in the last 12 months?",
   "question_type": "text",
   "question_label": "5a"
-}}
+}},
 {{
   "question": "Date Last Tested?",
   "question_type": "multiple_choice",
   "question_label": "5b",
   "choices": ["yes","no"]
-}}
+}},
 {{
   "question": "Did this test include processes that support functions provided to QBE?",
   "question_type": "text",
   "question_label": "5c"
 }}
+]
 
 </examples_for_question_types>
 
@@ -124,7 +127,7 @@ Example 4:
 Input: "Was the Business Continuity Plan last tested? Date? Did this test include processes supporting QBE?"
 Output:
 [
-  {{"question":""Was the Business Continuity Plan last tested?","question_type":"text", "question_label":"4a"}},
+  {{"question":"Was the Business Continuity Plan last tested?","question_type":"text", "question_label":"4a"}},
   {{"question":"Date","question_type":"text", "question_label":"4b"}},
   {{"question":" Did this test include processes supporting QBE?.","question_type":"text", "question_label":"4c"}}
 ]
@@ -148,6 +151,7 @@ Output:
 
 <json_requirements>
 Each item: "question", "question_type", "question_label" and optional "choices", "section_title" if present.
+Use strict JSON syntax: double-quoted strings, commas between fields and items, and null for missing section titles. Never output Python None, True, or False.
 Return ONLY the JSON array.
 </json_requirements>
 
