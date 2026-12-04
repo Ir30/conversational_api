@@ -132,9 +132,14 @@ class TestHealthEndpoint:
         # Response should be valid JSON
         try:
             data = response.json()
-            assert data is not None
-        except:
+            is_json = True
+        except (ValueError, Exception):
             # May return plain text instead
+            is_json = False
+
+        if is_json:
+            assert data is not None
+        else:
             assert "Healthy" in response.text
 
     def test_health_endpoint_multiple_calls(self, client):

@@ -6,6 +6,7 @@ from src.auth.aws import AWSClass
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough,RunnableLambda
 import asyncio
+import anyio
 import os
 import json
 import pandas as pd
@@ -161,8 +162,8 @@ class Chains:
             salt = secrets.token_hex(8)
             logger.info(f"Processing as {file_extension} file: {document_file_path}")
             # Read the document file into bytes
-            with open(document_file_path, "rb") as doc_file:
-                doc_bytes = doc_file.read()
+            async with await anyio.open_file(document_file_path, "rb") as doc_file:
+                doc_bytes = await doc_file.read()
             formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
             # formatted_prompt = self.extraction_prompt_short.extraction_human_prompt.format(salt=salt)
 
@@ -258,11 +259,11 @@ class Chains:
                     
                     # Save the DataFrame to a temporary Excel file
                     df.to_excel(temp_file_path, index=False)
-                    
+
                     # Read the sheet file as bytes
-                    with open(temp_file_path, "rb") as sheet_file:
-                        sheet_bytes = sheet_file.read()
-                    
+                    async with await anyio.open_file(temp_file_path, "rb") as sheet_file:
+                        sheet_bytes = await sheet_file.read()
+
                     # Extract questions from this sheet using the same logic as other documents
                     salt = secrets.token_hex(8)
                     # formatted_prompt = self.extraction_prompt_byte.extraction_human_prompt.format(salt=salt)
