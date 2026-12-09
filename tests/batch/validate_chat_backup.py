@@ -223,22 +223,32 @@ print("=" * 60)
 
 def test_error_handling():
     print("\n✓ Test 6a: Graceful handling of missing conversation")
-    
+
     try:
         # Simulate missing conversation
         redis_helper = Mock()
         redis_helper.get_conversation = Mock(side_effect=Exception("Not found"))
-        
+
         # This should set empty list, not raise
         try:
             active_conversation = redis_helper.get_conversation('user', 'conv', 'cto')
         except Exception:
             active_conversation = []
-        
+
+        # Store result for assertion outside try-except
+        test_passed = True
+        error_msg = None
+    except Exception as e:
+        test_passed = False
+        error_msg = str(e)
+        active_conversation = None
+
+    # Assert outside the try-except block
+    if test_passed:
         assert active_conversation == [], "Should return empty list"
         print(f"  Result: PASS - Gracefully handled missing conversation")
-    except Exception as e:
-        print(f"  Result: FAIL - {e}")
+    else:
+        print(f"  Result: FAIL - {error_msg}")
     
     print("\n✓ Test 6b: Return empty list on Redis error")
     def backup_function_with_error():
